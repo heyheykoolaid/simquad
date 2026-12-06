@@ -12,6 +12,10 @@ function refreshDevice() {
   const el = $('device');
   const cur = inputCfg.mode;
   const found = pads.find(p => p.kind === cur) || pads[0];
+  if (padsBlocked) {
+    el.innerHTML = '⚠ This page is embedded where radios and gamepads are blocked. To fly with your radio, open the downloaded <b>sim-quad-game.html</b> file in Chrome or Edge.';
+    return;
+  }
   el.innerHTML = found
     ? `${found.kind === 'radio' ? '📡' : '🎮'} <b>${found.name}</b> <span class="dim">${found.firmware || ''}</span>`
     : touch.on
@@ -44,6 +48,10 @@ function renderSetup() {
       renderSetup();
     };
   const box = $('setupBody');
+  if (padsBlocked && (inputCfg.mode === 'radio' || inputCfg.mode === 'gamepad')) {
+    box.innerHTML = '<p>Radios and gamepads are blocked where this page is embedded. Open the downloaded <b>sim-quad-game.html</b> file in Chrome or Edge to fly with your radio.</p>';
+    return;
+  }
   if (!P || !P.axes) {
     box.innerHTML =
       inputCfg.mode === 'keyboard'

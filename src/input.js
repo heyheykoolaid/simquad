@@ -67,7 +67,19 @@ function loadInput() {
 let inputCfg = loadInput();
 const saveInput = () => store.set('input', inputCfg);
 /*INPUT_DETECT*/
-const allPads = () => (navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : []);
+// Some viewers (an embedded page such as the claude.ai artifact frame) forbid the Gamepad API: getGamepads throws.
+// Ask once; if it is blocked, fall back to keyboard / touch and say so in the menus instead of throwing every frame.
+let padsBlocked = false;
+function allPads() {
+  if (padsBlocked || !navigator.getGamepads) return [];
+  try {
+    return [...navigator.getGamepads()].filter(Boolean);
+  } catch (e) {
+    padsBlocked = true;
+    if (inputCfg.mode === 'radio' || inputCfg.mode === 'gamepad') inputCfg.mode = touch.on ? 'touch' : 'keyboard';
+    return [];
+  }
+}
 function readPad(kind = inputCfg.mode) {
   const P = inputCfg[kind];
   if (!P) return null;
