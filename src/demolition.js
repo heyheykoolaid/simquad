@@ -92,6 +92,8 @@
       this.ball = null;
       this.statics = new Set();
       this.onBreak = null; // (chunk, how) for dust and sound
+      let seed = 12345; // a seeded spin for loose pieces: the same hits bring a building down the same way
+      this.rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     }
     // fixed colliders for the ground and the nearby city, so debris lands on things
     addSurroundings(x, z, r) {
@@ -184,7 +186,7 @@
       if (i >= 0) this.world.prims.splice(i, 1);
       c.body.setBodyType(this.R.RigidBodyType.Dynamic, true);
       c.body.setLinvel({ x: vel.x, y: vel.y, z: vel.z }, true);
-      c.body.setAngvel({ x: (Math.random() - 0.5) * 2, y: (Math.random() - 0.5) * 2, z: (Math.random() - 0.5) * 2 }, true);
+      c.body.setAngvel({ x: (this.rand() - 0.5) * 2, y: (this.rand() - 0.5) * 2, z: (this.rand() - 0.5) * 2 }, true);
       this.onBreak && this.onBreak(c, how);
     }
     // whatever is no longer held up falls: grow the held set from the ground until nothing changes
