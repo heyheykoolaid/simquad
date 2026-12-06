@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Sim Quad</title>
+<style>
+:root { --ink: #f4f1e8; --dim: #a9b0b8; --accent: #ffd23f; --hot: #ff8a3d; --panel: rgba(16, 20, 26, 0.92); --line: rgba(255,255,255,0.12);
+  --fs: clamp(13px, 1.6vmin + 6px, 17px); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: var(--ink); font: 500 var(--fs)/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+#view, #view canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+button { font: inherit; color: inherit; background: #252b33; border: 1px solid var(--line); border-radius: 10px; padding: 0.55em 0.9em; cursor: pointer; }
+button:hover { background: #303843; }
+button.sel { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
+.dim { color: var(--dim); font-weight: 400; }
+/* ---- HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+body[data-mode=fly] #hud, body[data-mode=result] #hud, body[data-mode=paused] #hud { display: block; }
+#topbar { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; gap: 10px; align-items: flex-start; }
+#money { font-weight: 800; font-size: 1.25em; color: var(--accent); text-shadow: 0 1px 3px #000; }
+#objective { flex: 1; text-shadow: 0 1px 3px #000, 0 0 8px #000; max-width: 60ch; }
+#topbtns { display: flex; gap: 8px; pointer-events: auto; }
+#topbtns button { padding: 0.35em 0.7em; background: rgba(20,24,30,0.7); }
+#osd { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4em 1.1em;
+  font: 700 0.95em/1.2 ui-monospace, 'SF Mono', Consolas, monospace; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; width: min(96vw, 820px); }
+#osd .warn { color: #ff5a4a; } #osd .mode { color: var(--accent); }
+#armed { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); font: 800 1.6em ui-monospace, monospace; color: #fff; text-shadow: 0 0 4px #000; letter-spacing: 0.1em; }
+#armed.crash { color: #ff5a4a; }
+#nav { position: absolute; top: calc(max(10px, env(safe-area-inset-top)) + 2.6em); left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 1px 3px #000; }
+#navArrow { width: 2.4em; height: 2.4em; margin: 0 auto; background: var(--accent); clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); filter: drop-shadow(0 1px 2px #000); }
+#navDist { font-weight: 800; } #navDy { font-size: 0.85em; color: var(--dim); }
+#linkbox { position: absolute; right: 14px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 2.4em); width: 70px; height: 6px; background: rgba(0,0,0,0.5); border-radius: 3px; overflow: hidden; }
+#link { height: 100%; background: #5fd38a; }
+#minimap { position: absolute; right: 12px; top: calc(max(10px, env(safe-area-inset-top)) + 2.8em); width: clamp(110px, 22vmin, 190px); height: clamp(110px, 22vmin, 190px); border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); background: #222; }
+#minimap.off { display: none; }
+/* ---- panels */
+.panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(94vw, 680px); max-height: 92vh; overflow: auto; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; padding: clamp(14px, 3vmin, 26px); display: none; box-shadow: 0 20px 60px rgba(0,0,0,0.5); backdrop-filter: blur(8px); }
+.panel.on { display: block; }
+.panel h2 { margin: 0 0 0.6em; font-size: 1.35em; }
+.panel h3 { margin: 1em 0 0.4em; font-size: 1em; color: var(--dim); text-transform: uppercase; letter-spacing: 0.08em; }
+#title { text-align: center; }
+#title .logo { font: 900 clamp(38px, 9vmin, 76px)/1 system-ui, sans-serif; letter-spacing: 0.04em; margin: 0.1em 0 0.1em; }
+#title .logo span { color: var(--accent); }
+#title .tag { color: var(--dim); margin-bottom: 1.1em; }
+.menu { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 1em 0; }
+.menu button { padding: 0.9em; font-weight: 700; }
+.menu button.big { grid-column: 1 / -1; background: var(--accent); color: #1a1a1a; font-size: 1.15em; }
+#device { margin-top: 0.6em; }
+.job { display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 0.9em 1em; }
+.job .jt { font-weight: 800; font-size: 1.1em; display: flex; justify-content: space-between; gap: 1em; }
+.job .jt span { color: var(--accent); }
+.job .jb { color: var(--dim); margin: 0.3em 0; font-weight: 400; }
+.job .jc { font-size: 0.85em; color: var(--hot); }
+.row { display: flex; justify-content: space-between; gap: 1em; padding: 0.4em 0; border-bottom: 1px solid var(--line); }
+.pay { font: 900 2.2em system-ui; text-align: center; margin: 0.4em 0; color: var(--dim); }
+.pay.good { color: var(--accent); }
+.btns { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; margin-top: 1em; }
+.axrow { display: grid; grid-template-columns: minmax(90px, 1.3fr) 160px 70px auto auto; gap: 8px; align-items: center; padding: 4px 0; }
+.axrow canvas { width: 100%; height: 14px; border-radius: 4px; }
+.swv { font: 700 0.9em ui-monospace, monospace; color: var(--dim); } .swv.on { color: var(--accent); }
+.devmode { display: flex; gap: 8px; flex-wrap: wrap; }
+.keys div { padding: 0.25em 0; } .keys b { color: var(--accent); }
+.allax { font: 0.8em ui-monospace, monospace; color: var(--dim); margin-top: 0.6em; word-break: break-all; }
+.setrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0.5em 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.setrow > div { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 560px) { .axrow { grid-template-columns: 1fr 1fr; } .axrow .dim { display: none; } }
+#toast { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%) translateY(20px); background: rgba(16,20,26,0.92); border: 1px solid var(--line); padding: 0.6em 1em; border-radius: 10px;
+  opacity: 0; transition: 0.25s; pointer-events: none; max-width: 90vw; text-align: center; }
+#toast.on { opacity: 1; transform: translateX(-50%); }
+/* ---- touch */
+#touch { position: fixed; inset: 0; pointer-events: none; display: none; }
+#touch.on { display: block; }
+body:not([data-mode=fly]) #touch { display: none; }
+.stick { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); width: clamp(120px, 30vmin, 180px); height: clamp(120px, 30vmin, 180px); border-radius: 50%; background: rgba(255,255,255,0.08); border: 2px solid rgba(255,255,255,0.25); pointer-events: auto; touch-action: none; }
+.stick.L { left: max(24px, env(safe-area-inset-left)); } .stick.R { right: max(24px, env(safe-area-inset-right)); }
+.knob { position: absolute; left: 50%; top: 50%; width: 38%; height: 38%; transform: translate(-50%, -50%); border-radius: 50%; background: rgba(255,210,63,0.6); }
+.tbtns { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(14px, env(safe-area-inset-bottom)) + 2.6em); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; width: min(48vw, 420px); pointer-events: auto; }
+@media (orientation: portrait) { .tbtns { width: 92vw; bottom: calc(max(24px, env(safe-area-inset-bottom)) + clamp(120px, 30vmin, 180px) + 12px); } }
+.tbtns button { padding: 0.5em 0.7em; background: rgba(20,24,30,0.75); font-size: 0.85em; }
+</style>
+</head>
+<body data-mode="menu">
+<div id="view"></div>
+<div id="hud">
+  <div id="topbar"><div id="money">$0</div><div id="objective"></div><div id="topbtns"><button id="hudJobs">Jobs</button><button id="hudPause">❚❚</button></div></div>
+  <div id="nav"><div id="navArrow"></div><div id="navDist"></div><div id="navDy"></div></div>
+  <canvas id="minimap" width="240" height="240"></canvas>
+  <div id="armed"></div>
+  <div id="linkbox"><div id="link"></div></div>
+  <div id="osd"></div>
+</div>
+<div id="touch">
+  <div class="stick L"><div class="knob"></div></div>
+  <div class="stick R"><div class="knob"></div></div>
+  <div class="tbtns"><button data-btn="arm">ARM</button><button data-btn="mode">MODE</button><button data-btn="hook">HOOK</button><button data-btn="up">WINCH ▲</button><button data-btn="down">WINCH ▼</button><button data-btn="cam">CAM</button></div>
+</div>
+
+<div class="panel" id="title">
+  <div class="logo">SIM <span>QUAD</span></div>
+  <div class="tag">Fly real drone jobs across a living city, with your FPV radio.</div>
+  <div class="menu">
+    <button class="big" id="bJobs">Job board</button>
+    <button id="bFreeC">Free flight: Courier 5"</button>
+    <button id="bFreeW">Free flight: Workhorse</button>
+    <button id="bSetup">Controls and radio</button>
+    <button id="bSettings">Settings</button>
+  </div>
+  <div>Balance <b id="titleMoney" style="color:var(--accent)"></b></div>
+  <div id="device" class="dim"></div>
+</div>
+<div class="panel" id="jobs">
+  <h2>Job board <span class="dim" style="float:right">Balance <b id="jobMoney" style="color:var(--accent)"></b></span></h2>
+  <div id="jobList"></div>
+  <div class="btns"><button id="jobsBack">Back</button></div>
+</div>
+<div class="panel" id="result">
+  <h2 id="resTitle"></h2>
+  <div id="resLines"></div>
+  <div class="pay" id="resPay"></div>
+  <div class="btns"><button id="resRetry">Fly it again</button><button id="resNext" class="sel">Job board</button></div>
+</div>
+<div class="panel" id="pause">
+  <h2>Paused</h2>
+  <div class="menu"><button class="big" id="pResume">Resume</button><button id="pJobs">Job board</button><button id="pSetup">Controls</button><button id="pSettings">Settings</button><button id="pQuit">Main menu</button></div>
+</div>
+<div class="panel" id="setup">
+  <h2>Controls and radio</h2>
+  <div class="devmode" id="devMode"></div>
+  <div id="setupBody"></div>
+  <div class="btns"><button id="setupDone" class="sel">Done</button></div>
+</div>
+<div class="panel" id="settings">
+  <h2>Settings</h2>
+  <div id="setBody"></div>
+  <div class="btns"><button id="setDone" class="sel">Done</button></div>
+</div>
+<div id="toast"></div>
+<script>/*THREE*/</script>
+<script>/*CORE*/</script>
+<script>/*SLING*/</script>
+<script>/*CITY*/</script>
+<script>/*GAME*/</script>
+</body>
+</html>

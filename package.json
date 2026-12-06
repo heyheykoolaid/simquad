@@ -1,0 +1,11 @@
+{
+  "name": "sim-quad",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sim Quad: a modern Sim Copter with drones, flown with a real FPV radio, in the browser.",
+  "scripts": {
+    "build": "python3 build.py",
+    "test": "node test/all.js",
+    "core": "node tools/extract-core.js ../openprowhooper/src/sim.js && node tools/patch-core.js"
+  }
+}
