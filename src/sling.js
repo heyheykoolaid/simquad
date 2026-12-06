@@ -129,7 +129,7 @@
         np.y = g.y + bottom;
         nv.y = Math.max(0, nv.y);
         // friction while sitting on something (strong: a heavy load does not skate)
-        const fr = Math.exp(-dt * (L ? 12 : 6));
+        const fr = Math.exp(-dt * (L ? (L.roll ? 0.9 : 12) : 6)); // a ball rolls along; a crate or an AC unit grips
         nv.x *= fr;
         nv.z *= fr;
         this.onGround = g.prim || 'ground';

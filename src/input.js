@@ -243,6 +243,11 @@ function readControls(dt) {
     out.reset = edge('reset');
     out.winch = winchVal(pad, P.winch);
     out.thrCentered = !!P.thrCentered;
+    // the keyboard still works beside a radio or gamepad: camera, hook, winch, flight mode
+    if (takeKey('KeyC')) out.cam = true;
+    if (takeKey('KeyH')) out.hook = true;
+    if (takeKey('KeyM')) out.modeNext = true;
+    if (!out.winch) out.winch = (keys.KeyF ? 1 : 0) - (keys.KeyR ? 1 : 0);
   } else if (inputCfg.mode === 'touch' || touch.on) {
     out.source = 'touch';
     out.thr = Math.max(0, Math.min(1, 0.5 - touch.L.y * 0.5));

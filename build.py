@@ -7,7 +7,7 @@ src = root / 'src'
 esc = lambda s: s.replace('</script', '<\\/script')
 t = (src / 'index.template.html').read_text()
 # the game is ONE script made of these files in order (they share a scope)
-GAME = ['render.js', 'game.js', 'fpvlook.js', 'input.js', 'loop.js', 'ui.js']
+GAME = ['render.js', 'game.js', 'life.js', 'fpvlook.js', 'input.js', 'loop.js', 'ui.js']
 game = '\n'.join((src / f).read_text() for f in GAME)
 game = game.replace('/*INPUT_DETECT*/', (src / 'input-detect.js').read_text())
 for key, text in [

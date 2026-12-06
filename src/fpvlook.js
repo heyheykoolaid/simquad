@@ -149,10 +149,14 @@ function lookSignal(dt) {
     const p = LOOK.pilot,
       d = Math.hypot(drone.pos.x - p.x, drone.pos.y - p.y, drone.pos.z - p.z),
       hd = LOOK.mode === 'hd',
-      R = LOOK.range || [600, 1400],
-      rng = THREE.MathUtils.smoothstep(d, R[0], R[1]),
-      blk = THREE.MathUtils.smoothstep(lookBlocked(p, drone.pos), hd ? 8 : 4, hd ? 60 : 40);
-    LOOK.sigT = Math.min(1, Math.max(rng, blk * 0.85) + rng * blk * 0.3);
+      R = LOOK.range, // Sim Quad: no range limit unless a craft sets one; buildings in the way still break the picture up
+      rng = R ? THREE.MathUtils.smoothstep(d, R[0], R[1]) : 0,
+      // interference comes from what stands close around the quad (the last 120 m toward the pilot, angled up to the
+      // open sky): tucked behind a tower or under a deck the picture gets noisy, but it never drops out
+      k = Math.min(1, 120 / (d || 1)),
+      near = { x: drone.pos.x + (p.x - drone.pos.x) * k, y: drone.pos.y + (p.y - drone.pos.y) * k + 70 * Math.min(1, d / 120), z: drone.pos.z + (p.z - drone.pos.z) * k },
+      blk = THREE.MathUtils.smoothstep(lookBlocked(near, drone.pos), hd ? 10 : 6, hd ? 70 : 50);
+    LOOK.sigT = R ? Math.min(1, Math.max(rng, blk * 0.85) + rng * blk * 0.3) : blk * 0.5;
     if (LOOK.drop <= 0 && LOOK.sigT > 0.15 && Math.random() < LOOK.sigT * 0.12) LOOK.drop = 0.08 + Math.random() * 0.25;
   }
   if (!LOOK.breakup || !LOOK.pilot) LOOK.sigT = 0;

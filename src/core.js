@@ -1583,7 +1583,7 @@
         if (maxImpact > (hitSurf && hitSurf.crash ? hitSurf.crash : this.crashImpact || 7.5)) this.crash('impact');
         const up = this.up();
         const speed = len(this.vel);
-        if (hit && up.y < -0.35 && speed < 0.6 && !this.fc.reversible) {
+        if (hit && up.y < -0.35 && speed < 0.6 && !this.fc.reversible && !this.tough) {
           this.restOnGround += dt;
           if (this.restOnGround > 0.45) this.crash('turtle');
         } // in 3D mode upside-down on the ground is just a place to take off from
@@ -1591,6 +1591,7 @@
         // weight or more is not stuck but wall-sticking; absent, the rule is as it always was (physics hash unchanged)
         else if (
           hit &&
+          !this.tough &&
           speed < 0.25 &&
           Math.abs(up.y) < 0.6 &&
           !(this.tune.wallGrip != null && this.thrust.reduce((a, b) => a + Math.abs(b), 0) > 0.5 * p.mass * G)

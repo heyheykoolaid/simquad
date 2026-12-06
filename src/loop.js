@@ -64,6 +64,7 @@ function physicsTick(dt) {
   while (acc >= DT && n < SIMCFG.cap) {
     drone.windV = windAt(drone.pos, wind.t);
     drone.step(rc, DT);
+    toughStep(DT);
     sling.step(drone, world, DT, sctl, loads);
     sctl.release = false;
     for (const ld of loads) SL.stepLoose(ld, world, DT, sling);
@@ -110,6 +111,7 @@ function cameraTick(dt) {
   bellyCam.lookAt(drone.pos.x, drone.pos.y - 10, drone.pos.z);
 }
 function activeCam() {
+  if (viewCam && mode === 'menu') return viewCam;
   if (mode === 'menu') return menuCam;
   return camMode === 'chase' ? chaseCam : camMode === 'belly' ? bellyCam : fpvCam;
 }
@@ -179,7 +181,7 @@ function hudTick(dt) {
     (craft.sling.winch ? `<span>ROPE ${sling.len.toFixed(1)}m</span>` : '') +
     (L ? `<span>LOAD ${L.mass}kg</span>` : '') +
     `<span>WIND ${Math.hypot(d.windV.x, d.windV.z).toFixed(0)}m/s</span>`;
-  $('armed').textContent = d.crashed ? 'CRASHED' : d.armed ? '' : 'DISARMED';
+  $('armed').textContent = d.crashed ? 'CRASHED' : !d.armed ? 'DISARMED' : knocks.righting ? 'RIGHTING…' : '';
   $('armed').className = d.crashed ? 'crash' : '';
   $('money').textContent = fmtMoney(money);
   // where to go
@@ -230,7 +232,7 @@ const mini = (() => {
     g.stroke();
   }
   for (const b of city.buildings) {
-    g.fillStyle = { house: '#e6dccb', glass: '#7fa8cc', office: '#d2c9b8', brick: '#a8604a', warehouse: '#99a2a8' }[b.style];
+    g.fillStyle = { house: '#f1e7d0', glass: '#9fb8c9', office: '#e9dcc0', brick: '#c47a6a', warehouse: '#b7c2c6', resi: '#e0a070', shop: '#e3c878' }[b.style] || '#ddd';
     const [x, z] = m(b.x - b.w / 2, b.z - b.d / 2);
     g.fillRect(x, z, b.w * sc, b.d * sc);
   }
@@ -304,6 +306,7 @@ function frame(now) {
     visualsTick(dt, now);
   }
   if (mode === 'menu') menuCamTick(dt);
+  life.update(dt, activeCam().position);
   demoState.view.update(false);
   demoState.dust.update(dt);
   // traffic stops for loads on the street and for drones flying low over it

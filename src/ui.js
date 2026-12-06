@@ -400,4 +400,12 @@ setCraft('courier');
 restorePlaced();
 openTitle();
 requestAnimationFrame(frame);
-window.__sq = { SIMCFG, demoState, city, craft: () => craft, craftKey: () => craftKey, flightMode: () => flightMode, setFlightMode, wind, get drone() { return drone; }, get sling() { return sling; }, get job() { return job; }, startJob, freeFly, get mode() { return mode; }, setMode, traffic, world, loads: () => loads, camMode: m => (m ? (camMode = m) : camMode), siteCheck };
+// tests and screenshots: park a camera somewhere (menus hidden)
+let viewCam = null;
+function viewAt(pos, look) {
+  viewCam = viewCam || new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.2, 12000);
+  viewCam.position.set(...pos);
+  viewCam.lookAt(...look);
+  hidePanels();
+}
+window.__sq = { viewAt, SIMCFG, demoState, city, craft: () => craft, craftKey: () => craftKey, flightMode: () => flightMode, setFlightMode, wind, get drone() { return drone; }, get sling() { return sling; }, get job() { return job; }, startJob, freeFly, get mode() { return mode; }, setMode, traffic, world, loads: () => loads, camMode: m => (m ? (camMode = m) : camMode), siteCheck };

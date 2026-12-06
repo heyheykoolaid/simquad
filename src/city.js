@@ -154,8 +154,8 @@
     const district = (x, z) => {
       const d = Math.hypot(x - DT.x, z - DT.z);
       if (z > SEA_Z - 140 && x > riverX(z)) return 'harbour';
-      if (d < 210) return 'downtown';
-      if (d < 400) return 'midtown';
+      if (d < 255) return 'downtown';
+      if (d < 480) return 'midtown';
       return 'suburb';
     };
     // ---- streets: a grid; a segment is kept where its ground is land, bridges where it crosses the river
@@ -265,12 +265,15 @@
     }
 
     // ---- buildings
+    // the palette: creamy off-whites, soft blues, warm oranges, dusty yellows, muted reds, gentle greens
     const STYLES = {
-      glass: { floor: 3.8, bay: 3.2, colors: [0x6f8fa8, 0x5c7d96, 0x88a4b8, 0x4f6f86, 0x9aafbf] },
-      office: { floor: 3.6, bay: 3.4, colors: [0xc9c1b3, 0xb7ae9f, 0xd6d0c4, 0xa89f90, 0xbfb5a6] },
-      brick: { floor: 3.2, bay: 3.0, colors: [0xa0583f, 0x8c4a36, 0xb06b4f, 0x96604a, 0x7d4a3b] },
-      house: { floor: 3.0, bay: 3.0, colors: [0xe8dcc6, 0xcfd8dc, 0xf0e2b6, 0xc8d8c0, 0xe6c9b8, 0xb9c7d6] },
-      warehouse: { floor: 9, bay: 6, colors: [0x8d969c, 0x9aa3a0, 0x7f8a90, 0xa49b8a] }
+      glass: { floor: 3.8, bay: 3.2, colors: [0x9fb8c9, 0x8aa9c0, 0xb5c8d6, 0xa9c4c0, 0xc4d2d8] },
+      office: { floor: 3.6, bay: 3.4, colors: [0xf1e7d0, 0xe9dcc0, 0xe3c878, 0xd9bb62, 0xead7b0, 0xdfe3d6] },
+      brick: { floor: 3.2, bay: 3.0, colors: [0xc47a6a, 0xb8685a, 0xd98e5a, 0xc9856a, 0xb9735c] },
+      resi: { floor: 3.2, bay: 3.4, colors: [0xf1e7d0, 0xe0a070, 0x9fb8c9, 0xa9c4a0, 0xe3c878, 0xeed9c4, 0xd9a58c] },
+      shop: { floor: 3.4, bay: 4.0, colors: [0xc47a6a, 0xe3c878, 0x94b58c, 0xd98e5a, 0xe9dcc0, 0x8aa9c0] },
+      house: { floor: 3.0, bay: 3.0, colors: [0xf1e7d0, 0xcfdde2, 0xf0e2b6, 0xc8d8c0, 0xe9c9b4, 0xb9cbd8] },
+      warehouse: { floor: 9, bay: 6, colors: [0xb7c2c6, 0xc9c4b0, 0xa9b8bd, 0xd2c8a8] }
     };
     function building(x, z, w, d, hgt, style, extra = {}) {
       const r = minOver(x - w / 2, x + w / 2, z - d / 2, z + d / 2);
@@ -294,31 +297,53 @@
         ...extra
       };
       flatten(x - w / 2 - 1, x + w / 2 + 1, z - d / 2 - 1, z + d / 2 + 1, groundY, 5);
-      b.prim = addBox(v3(x, (base + top) / 2, z), v3(w / 2, (top - base) / 2, d / 2), id, { kind: 'building', bid: id });
+      // tall buildings step back: a podium, a slimmer shaft, sometimes a crown. Each tier is its own box (you can land
+      // on a podium terrace), and the top tier's roof is the building's roof.
+      const tiers = [];
+      const steps = hgt > 42 && style !== 'house' && style !== 'warehouse' && !extra.site;
+      if (steps) {
+        const ph = Math.min(hgt * 0.3, rf(9, 17)),
+          s1 = rf(0.74, 0.88),
+          crown = hgt > 78 && R() < 0.7,
+          y2 = crown ? groundY + hgt * rf(0.7, 0.84) : top;
+        tiers.push({ w, d, y0: base, y1: groundY + ph });
+        tiers.push({ w: w * s1, d: d * s1, y0: groundY + ph, y1: y2 });
+        if (crown) tiers.push({ w: w * s1 * 0.64, d: d * s1 * 0.64, y0: y2, y1: top });
+      } else tiers.push({ w, d, y0: base, y1: top });
+      for (const t of tiers) {
+        t.x = x;
+        t.z = z;
+        t.prim = addBox(v3(x, (t.y0 + t.y1) / 2, z), v3(t.w / 2, (t.y1 - t.y0) / 2, t.d / 2), id, { kind: 'building', bid: id });
+      }
+      b.tiers = tiers;
+      const tt = tiers[tiers.length - 1],
+        tw = tt.w,
+        td = tt.d;
+      b.prim = tt.prim;
       objs.push({ id, kind: 'building', name: extra.name || `${style} building` });
       buildings.push(b);
       // rooftop: AC units, water tanks, a stair house; flat roofs big enough become job spots
       if (style !== 'house' && hgt > 10) {
         const nAC = style === 'warehouse' ? ri(0, 2) : ri(0, 3);
         for (let k = 0; k < nAC; k++) {
-          const ax = x + rf(-w / 2 + 2, w / 2 - 2),
-            az = z + rf(-d / 2 + 2, d / 2 - 2);
+          const ax = x + rf(-tw / 2 + 2, tw / 2 - 2),
+            az = z + rf(-td / 2 + 2, td / 2 - 2);
           props.push({ kind: 'ac', x: ax, y: top + 0.6, z: az, w: 1.4, h: 1.2, d: 1.0, ry: 0 });
           addBox(v3(ax, top + 0.6, az), v3(0.7, 0.6, 0.5), id, { kind: 'ac' });
         }
         if (hgt > 25 && R() < 0.5) {
-          const sx = x + rf(-w / 4, w / 4),
-            sz = z + rf(-d / 4, d / 4);
+          const sx = x + rf(-tw / 4, tw / 4),
+            sz = z + rf(-td / 4, td / 4);
           props.push({ kind: 'stair', x: sx, y: top + 1.6, z: sz, w: 4, h: 3.2, d: 3 });
           addBox(v3(sx, top + 1.6, sz), v3(2, 1.6, 1.5), id, { kind: 'stair' });
         }
-        if (style === 'brick' && R() < 0.5) {
-          const tx = x + rf(-w / 3, w / 3),
-            tz = z + rf(-d / 3, d / 3);
+        if ((style === 'brick' || style === 'shop' || style === 'resi') && R() < 0.55) {
+          const tx = x + rf(-tw / 3, tw / 3),
+            tz = z + rf(-td / 3, td / 3);
           props.push({ kind: 'tank', x: tx, y: top, z: tz, r: 1.8, h: 4.5 });
           prims.push(Object.assign(makeCapsule(v3(tx, top + 1.2, tz), v3(tx, top + 3.4, tz), 1.8), { owner: id, kind: 'tank' }));
         }
-        if (w > 12 && d > 12) roofs.push({ bid: id, x, z, y: top, w, d, district: district(x, z), prim: b.prim, style });
+        if (tw > 12 && td > 12) roofs.push({ bid: id, x, z, y: top, w: tw, d: td, district: district(x, z), prim: b.prim, style });
       }
       if (style === 'house') {
         // a pitched roof (drawn) and a chimney
@@ -386,21 +411,32 @@
         const n = ri(1, 3);
         if (n === 1) {
           const t = R() < 0.5 ? 'glass' : 'office';
-          building(cx, cz, rf(30, inner * 1.6), rf(30, inner * 1.6), rf(70, 175) * (1 - Math.hypot(cx - DT.x, cz - DT.z) / 400), t);
+          building(cx, cz, rf(30, inner * 1.5), rf(30, inner * 1.5), rf(110, 235) * (1 - Math.hypot(cx - DT.x, cz - DT.z) / 520), t);
         } else
           for (let k = 0; k < n * 2; k++) {
             const qx = k % 2 ? 1 : -1,
               qz = k > 1 ? 1 : -1;
             if (k >= 4) break;
-            const t = ['glass', 'office', 'glass', 'brick'][ri(0, 3)];
-            building(cx + qx * inner * 0.5, cz + qz * inner * 0.5, rf(22, inner * 0.92), rf(22, inner * 0.92), rf(30, 120) * (1 - Math.hypot(cx - DT.x, cz - DT.z) / 380), t);
+            const t = ['glass', 'office', 'resi', 'brick', 'resi'][ri(0, 4)];
+            building(cx + qx * inner * 0.5, cz + qz * inner * 0.5, rf(22, inner * 0.9), rf(22, inner * 0.9), rf(40, 150) * (1 - Math.hypot(cx - DT.x, cz - DT.z) / 480), t);
           }
         continue;
       }
       if (c.district === 'midtown') {
+        if (R() < 0.5) {
+          // old low shop buildings along the street with a residential tower or two rising between them
+          const hh = rf(6.5, 10);
+          building(cx, cz - inner + 8, inner * 2, 14, hh, 'shop');
+          building(cx - inner + 8, cz + 10, 14, inner * 2 - 34, hh * rf(0.9, 1.5), R() < 0.5 ? 'shop' : 'brick');
+          building(cx + 14, cz + inner - 9, inner * 2 - 30, 16, hh * rf(0.9, 1.3), 'shop');
+          building(cx + rf(8, 16), cz + rf(-4, 6), rf(20, 26), rf(20, 26), rf(48, 105), 'resi');
+          if (R() < 0.5) building(cx - 14, cz + rf(14, 20), 17, 17, rf(30, 60), 'resi');
+          for (let k = 0; k < 3; k++) tree(cx + rf(-24, -6), cz + rf(-12, 4), 0.8);
+          continue;
+        }
         // a ring of mid-rises with a courtyard
-        const t = ['brick', 'office', 'brick', 'glass'][ri(0, 3)];
-        const hh = rf(14, 46);
+        const t = ['brick', 'office', 'brick', 'resi'][ri(0, 3)];
+        const hh = rf(16, 58);
         building(cx, cz - inner + 9, inner * 2, 16, hh, t);
         building(cx, cz + inner - 9, inner * 2, 16, hh * rf(0.7, 1.2), t);
         building(cx - inner + 8, cz, 14, inner * 2 - 34, hh * rf(0.6, 1), t);
@@ -422,6 +458,139 @@
           building(lx + rf(-2, 2), lz + rf(-2, 2), rf(8, 12), rf(9, 13), rf(5.5, 8.5), 'house');
           if (R() < 0.7) tree(lx + rf(-9, 9), lz + (R() < 0.5 ? -9 : 9));
         }
+    }
+    // ---- the monorail: a loop on pylons above the streets around downtown, two stations
+    const monorail = (() => {
+      // above the kerb on the inner side of four streets (not down the middle of the road)
+      const K = ROAD / 2 + 0.6,
+        X0 = -46 + K,
+        X1 = 322 - K,
+        Z0 = -230 + K,
+        Z1 = 138 - K;
+      let gy = 0;
+      for (let t = 0; t <= 1; t += 0.05) gy = Math.max(gy, terrainH(X0 + (X1 - X0) * t, Z0), terrainH(X0 + (X1 - X0) * t, Z1), terrainH(X0, Z0 + (Z1 - Z0) * t), terrainH(X1, Z0 + (Z1 - Z0) * t));
+      const y = gy + 17,
+        id = ++nid;
+      objs.push({ id, kind: 'monorail', name: 'Monorail' });
+      const pts = [v3(X0, y, Z0), v3(X1, y, Z0), v3(X1, y, Z1), v3(X0, y, Z1)];
+      const pylons = [];
+      for (let k = 0; k < 4; k++) {
+        const a = pts[k],
+          b = pts[(k + 1) % 4],
+          L = Math.hypot(b.x - a.x, b.z - a.z),
+          alongX = a.z === b.z;
+        addBox(v3((a.x + b.x) / 2, y - 0.6, (a.z + b.z) / 2), v3(alongX ? L / 2 + 0.8 : 0.8, 0.6, alongX ? 0.8 : L / 2 + 0.8), id, { kind: 'rail' });
+        for (let s2 = 0; s2 < L - 1; s2 += 46) {
+          const px = a.x + ((b.x - a.x) * s2) / L,
+            pz = a.z + ((b.z - a.z) * s2) / L,
+            g = terrainH(px, pz);
+          pylons.push({ x: px, z: pz, y0: g, y1: y - 1.2 });
+          addBox(v3(px, (g + y - 1.2) / 2, pz), v3(0.7, (y - 1.2 - g) / 2, 0.7), id, { kind: 'pylon', noLand: true });
+        }
+      }
+      const stations = [
+        { x: 138, z: Z0, alongX: true, name: 'Uptown' },
+        { x: 138, z: Z1, alongX: true, name: 'Riverside' },
+        { x: X1, z: -46, alongX: false, name: 'Eastgate' }
+      ];
+      for (const st of stations) {
+        // a platform beside the beam, out over the street
+        const off = st.alongX ? (st.z === Z0 ? -3.6 : 3.6) : 3.6;
+        st.px = st.alongX ? st.x : st.x + off;
+        st.pz = st.alongX ? st.z + off : st.z;
+        st.y = y - 0.4;
+        st.prim = addBox(v3(st.px, y - 0.7, st.pz), v3(st.alongX ? 16 : 2.4, 0.3, st.alongX ? 2.4 : 16), id, { kind: 'platform' });
+      }
+      return { pts, y, pylons, stations, X0, X1, Z0, Z1 };
+    })();
+    // ---- skybridges: enclosed walkways between towers that face each other, at different heights
+    const skybridges = [];
+    {
+      const tierAt = (b, y) => b.tiers.find(t => y >= t.y0 && y <= t.y1) || null;
+      const count = new Map();
+      const tall = buildings.filter(b => b.top - b.groundY > 26 && b.style !== 'house' && b.style !== 'warehouse' && !b.site);
+      const nearRail = (x0, x1, z0, z1, y) => {
+        if (Math.abs(y - monorail.y) > 9) return false;
+        const M = monorail;
+        const hitX = xl => xl > x0 - 3 && xl < x1 + 3 && z1 > M.Z0 - 3 && z0 < M.Z1 + 3,
+          hitZ = zl => zl > z0 - 3 && zl < z1 + 3 && x1 > M.X0 - 3 && x0 < M.X1 + 3;
+        return hitX(M.X0) || hitX(M.X1) || hitZ(M.Z0) || hitZ(M.Z1);
+      };
+      for (const a of tall)
+        for (const b of tall) {
+          if (a.id >= b.id || skybridges.length >= 70) continue;
+          if ((count.get(a.id) || 0) >= 2 || (count.get(b.id) || 0) >= 2) continue;
+          const lo = Math.max(a.groundY, b.groundY) + 11,
+            hi = Math.min(a.top, b.top) - 5;
+          if (hi < lo) continue;
+          for (let tries = 0; tries < 3; tries++) {
+            const y = lo + R() * Math.min(hi - lo, 60);
+            const ta = tierAt(a, y + 1.5),
+              tb = tierAt(b, y + 1.5);
+            if (!ta || !tb || !tierAt(a, y - 1) || !tierAt(b, y - 1) || tierAt(a, y - 1) !== ta || tierAt(b, y - 1) !== tb) continue;
+            let made = null;
+            for (const ax of ['x', 'z']) {
+              const o = ax === 'x' ? 'z' : 'x',
+                wA = ax === 'x' ? ta.w : ta.d,
+                wB = ax === 'x' ? tb.w : tb.d,
+                oA = ax === 'x' ? ta.d : ta.w,
+                oB = ax === 'x' ? tb.d : tb.w;
+              const [L, Rr, wl, wr] = a[ax] < b[ax] ? [a, b, wA, wB] : [b, a, wB, wA];
+              const gap0 = L[ax] + wl / 2,
+                gap1 = Rr[ax] - wr / 2;
+              if (gap1 - gap0 < 7 || gap1 - gap0 > 36) continue;
+              const olo = Math.max(a[o] - oA / 2, b[o] - oB / 2) + 2.6,
+                ohi = Math.min(a[o] + oA / 2, b[o] + oB / 2) - 2.6;
+              if (ohi < olo) continue;
+              const oc = olo + R() * (ohi - olo);
+              const x0 = ax === 'x' ? gap0 : oc - 1.7,
+                x1 = ax === 'x' ? gap1 : oc + 1.7,
+                z0 = ax === 'x' ? oc - 1.7 : gap0,
+                z1 = ax === 'x' ? oc + 1.7 : gap1;
+              if (nearRail(x0, x1, z0, z1, y)) continue;
+              // nothing else in the way
+              if (prims.some(p => p.type === 'box' && p.bid !== a.id && p.bid !== b.id && p.aabb.max.x > x0 && p.aabb.min.x < x1 && p.aabb.max.z > z0 && p.aabb.min.z < z1 && p.aabb.max.y > y - 0.5 && p.aabb.min.y < y + 3.5)) continue;
+              made = { axis: ax, x0, x1, z0, z1, y, a: a.id, b: b.id };
+              break;
+            }
+            if (!made) continue;
+            const id = ++nid;
+            objs.push({ id, kind: 'skybridge', name: 'Skybridge' });
+            made.prim = addBox(v3((made.x0 + made.x1) / 2, made.y + 1.5, (made.z0 + made.z1) / 2), v3((made.x1 - made.x0) / 2, 1.5, (made.z1 - made.z0) / 2), id, { kind: 'skybridge' });
+            skybridges.push(made);
+            count.set(a.id, (count.get(a.id) || 0) + 1);
+            count.set(b.id, (count.get(b.id) || 0) + 1);
+            break;
+          }
+        }
+    }
+    // ---- the two landmark towers: the tallest gets a rounded top and an antenna spire, the next a big glowing logo
+    {
+      const byH = buildings.filter(b => !b.site).sort((p, q) => q.top - q.groundY - (p.top - p.groundY));
+      if (byH[0]) {
+        const b = byH[0],
+          tt = b.tiers[b.tiers.length - 1],
+          rD = Math.min(tt.w, tt.d) * 0.42;
+        b.landmark = 'dome';
+        b.name = 'Halcyon Tower';
+        b.dome = { r: rD, spire: 46 };
+        prims.push(Object.assign(makeSphere(v3(b.x, b.top + rD * 0.15, b.z), rD * 0.95), { owner: b.id, kind: 'dome' }));
+        prims.push(Object.assign(makeCapsule(v3(b.x, b.top + rD, b.z), v3(b.x, b.top + rD + 46, b.z), 0.5), { owner: b.id, kind: 'spire' }));
+        lights.push({ x: b.x, y: b.top + rD + 47, z: b.z, color: 0xff4030, blink: true });
+        // its roof is no longer a place to land a parcel
+        for (let k = roofs.length - 1; k >= 0; k--) if (roofs[k].bid === b.id) roofs.splice(k, 1);
+      }
+      if (byH[1]) {
+        byH[1].landmark = 'logo';
+        byH[1].name = 'Kumo Air Tower';
+      }
+    }
+    // ---- where people walk: around every city block, along the skybridges, on the station platforms
+    const pedLoops = [];
+    for (const c of cells) {
+      if (!c.city) continue;
+      const h = (BLOCK - ROAD) / 2 - 2.2;
+      pedLoops.push({ kind: 'block', x: c.cx, z: c.cz, h, district: c.special || c.district, len: 8 * h });
     }
     // ---- landmarks
     // the radio mast on the highest hill nearby
@@ -536,6 +705,12 @@
       yard,
       site,
       demo,
+      monorail,
+      skybridges,
+      pedLoops,
+      block: BLOCK,
+      roadW: ROAD,
+      downtown: DT,
       park: PARK,
       cells,
       size: SIZE,

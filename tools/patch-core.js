@@ -66,6 +66,9 @@ rep('(this.pos.y < -1 && !(this.world.groundHoles', '(this.pos.y < (this.world.t
 // wind: drone.windV (world m/s, set by the game each step; gusts are the game's) moves the air the body and props see
 rep('return { turb: clamp(turb * 0.6, 0, 1.2), v: v3(vx * sc * 0.6, vy * sc * 0.6, vz * sc * 0.6) };',
   'const WV = this.windV;\n      return { turb: clamp(turb * 0.6 + (this.windTurb || 0), 0, 1.2), v: v3(vx * sc * 0.6 + (WV ? WV.x : 0), vy * sc * 0.6 + (WV ? WV.y : 0), vz * sc * 0.6 + (WV ? WV.z : 0)) };');
+// tough craft (heavy lifters on landing gear): lying tipped over on the ground is not a crash; the game rights them
+rep('if (hit && up.y < -0.35 && speed < 0.6 && !this.fc.reversible) {', 'if (hit && up.y < -0.35 && speed < 0.6 && !this.fc.reversible && !this.tough) {');
+rep('else if (\n          hit &&\n          speed < 0.25 &&', 'else if (\n          hit &&\n          !this.tough &&\n          speed < 0.25 &&');
 fs.writeFileSync(f, s);
 console.log('patched');
 // motorSteady's fixed-gain iteration only converges for whoop-sized motors: solve torque = drag by bisection instead

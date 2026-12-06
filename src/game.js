@@ -41,25 +41,28 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 $('view').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xc4d1db, 300, 1700);
-const sunDir = new THREE.Vector3(-0.45, 0.75, 0.35).normalize();
-scene.add(makeSky(sunDir));
-scene.add(new THREE.HemisphereLight(0xdfeaf5, 0x5b5a4a, 0.85));
-const sun = new THREE.DirectionalLight(0xfff1dc, 1.9);
+// soft, friendly light: a bright hazy sky filling the shadows, a warm sun, a horizon that fades into haze
+scene.fog = new THREE.Fog(0xd3e0e6, 220, 3900);
+const sunDir = new THREE.Vector3(-0.45, 0.72, 0.38).normalize();
+const skyMesh = makeSky(sunDir);
+scene.add(skyMesh);
+scene.add(new THREE.HemisphereLight(0xeaf3fa, 0xcbbfa6, 1.25));
+const sun = new THREE.DirectionalLight(0xfff0d8, 1.55);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 10, far: 900 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.6;
+sun.shadow.radius = 4;
 scene.add(sun, sun.target);
-const cityRoot = {};
+const cityRoot = { sky: skyMesh };
 scene.add(buildCityMeshes(city, cityRoot));
 
 // ---- cameras
-const fpvCam = new THREE.PerspectiveCamera(90, 1, 0.03, 5000);
-const chaseCam = new THREE.PerspectiveCamera(70, 1, 0.1, 5000);
-const bellyCam = new THREE.PerspectiveCamera(75, 1, 0.1, 5000);
-const menuCam = new THREE.PerspectiveCamera(55, 1, 1, 6000);
+const fpvCam = new THREE.PerspectiveCamera(90, 1, 0.03, 12000);
+const chaseCam = new THREE.PerspectiveCamera(70, 1, 0.1, 12000);
+const bellyCam = new THREE.PerspectiveCamera(75, 1, 0.1, 12000);
+const menuCam = new THREE.PerspectiveCamera(55, 1, 1, 12000);
 let camMode = store.get('camMode', 'fpv'); // fpv | chase | belly
 function resize() {
   const w = innerWidth,
@@ -81,7 +84,6 @@ const CRAFTS = {
     tune: { flightMode: 'acro', camTilt: 25, camFov: 120 },
     sling: { hook: v3(0, -0.03, 0.01), len: 0.45, minLen: 0.45, maxLen: 0.45, winch: false, hookMass: 0.04, stiff: 11 },
     look: 'analog',
-    range: [700, 1700],
     vmax: 20,
     vz: 5,
     angleLimit: 45,
@@ -106,7 +108,6 @@ const CRAFTS = {
     },
     sling: { hook: v3(0, -0.3, 0), len: 6, minLen: 1.2, maxLen: 30, winch: true, winchSpeed: 1.6, hookMass: 2, stiff: 8 },
     look: 'hd',
-    range: [1200, 2600],
     vmax: 11,
     vz: 3.5,
     angleLimit: 28,
@@ -149,6 +150,10 @@ function setCraft(key, at) {
   if (!craft.modes.includes(flightMode)) flightMode = craft.modes[0];
   tune.flightMode = flightMode === 'assist' ? 'angle' : flightMode;
   drone = new S.Drone(params, tune, world);
+  // the heavy lifters are built to take knocks: a hard hit costs a repair, being tipped over is something to fly out of,
+  // and only a really violent impact ends the flight
+  drone.tough = key !== 'courier';
+  if (drone.tough) drone.crashImpact = 14;
   pilotAssist = new Assist.Assist(craft, params);
   sling = new SL.Sling(craft.sling);
   sling.noRelease = !!craft.sling.noRelease;
@@ -167,7 +172,7 @@ function setCraft(key, at) {
   scene.add(craftMesh);
   ropeLine.visible = hookMesh.visible = true;
   hookMesh.scale.setScalar(key !== 'courier' ? 1.6 : 0.4);
-  LOOK.range = craft.range;
+  LOOK.range = craft.range || null; // no video range limit: only obstacles interfere
   const lk = store.get('look', 'auto');
   LOOK.mode = lk === 'auto' ? craft.look : lk;
   if (camMode === 'belly' && key === 'courier') camMode = 'fpv';
@@ -191,6 +196,7 @@ function spawn(at) {
     if (!ballLoad) {
       ballLoad = addLoad(SL.makeLoad({ id: 'ball', kind: 'ball', pos: v3(), half: v3(0.28, 0.28, 0.28), mass: craft.ball.mass, cdA: 0.2, strap: 0.15 }));
       ballLoad.radius = craft.ball.radius;
+      ballLoad.roll = true;
     }
     const a = sling.attachPoint(drone);
     ballLoad.pos = v3(a.x + 1.5, city.terrain.h(a.x + 1.5, a.z) + 0.3, a.z);
@@ -274,18 +280,37 @@ const traffic = (() => {
       at.get(k).push(i);
     }
   });
-  const N = Math.min(160, edges.length);
+  const N = Math.min(240, edges.length * 2);
   const cars = [];
   for (let k = 0; k < N; k++) {
     const e = Math.floor(Math.random() * edges.length);
     cars.push({ e, t: Math.random() * edges[e].len, dir: Math.random() < 0.5 ? 1 : -1, v: 10, vmax: 9 + Math.random() * 5, x: 0, z: 0, hx: 1, hz: 0 });
   }
-  const body = new THREE.InstancedMesh(new THREE.BoxGeometry(1.8, 0.9, 4.3), new THREE.MeshLambertMaterial(), N),
-    cab = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.6, 2.3), new THREE.MeshLambertMaterial({ color: 0x2a3540 }), N);
-  const palette = [0xc0392b, 0xecf0f1, 0x2c3e50, 0x7f8c8d, 0x2980b9, 0xf1c40f, 0x16a085, 0x1b1b1b, 0xbdc3c7, 0x8e44ad];
-  for (let k = 0; k < N; k++) body.setColorAt(k, new THREE.Color(palette[k % palette.length]));
+  // boxy, rounded little cars, delivery vans and hover-scooters in muted colours with the odd bright one
+  const TYPES = [
+    { n: 'car', body: [1.9, 1.0, 4.0, 0.78], cab: [1.66, 0.8, 2.1, 1.5, -0.15], lane: 3.4 },
+    { n: 'van', body: [2.05, 1.9, 4.9, 1.3], cab: [2.1, 0.62, 1.3, 1.75, 1.55], lane: 3.4 },
+    { n: 'scooter', body: [0.6, 0.4, 1.6, 0.62], cab: [0.5, 0.75, 0.5, 1.15, -0.1], lane: 5.6 }
+  ];
+  const paint = [0xf1e7d0, 0x9fb8c9, 0xe0a070, 0xe3c878, 0xc47a6a, 0xa9c4a0, 0xfbf6e9, 0x7fa3bd, 0xff7a59, 0x46b8c9, 0xffc94d, 0xf06292];
+  cars.forEach((c, k) => {
+    c.type = k % 5 === 0 ? 1 : k % 5 === 1 ? 2 : 0;
+    if (c.type === 2) c.vmax *= 1.15;
+  });
+  const pm = () => new THREE.MeshPhongMaterial({ shininess: 45, specular: 0x444444 });
+  const body = new THREE.InstancedMesh(roundedBoxGeo(1, 1, 1, 0.3, 4), pm(), N),
+    cab = new THREE.InstancedMesh(roundedBoxGeo(1, 1, 1, 0.32, 4), pm(), N),
+    wheelG = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 12);
+  wheelG.rotateZ(Math.PI / 2);
+  const wheels = new THREE.InstancedMesh(wheelG, new THREE.MeshLambertMaterial({ color: 0x3d3a40 }), N * 4);
+  for (let k = 0; k < N; k++) {
+    const t = cars[k].type;
+    body.setColorAt(k, new THREE.Color(t === 1 ? [0xfbf6e9, 0xf1e7d0, 0xffc94d, 0x9fb8c9][k % 4] : paint[(k * 7) % paint.length]));
+    cab.setColorAt(k, new THREE.Color(t === 2 ? paint[(k * 5 + 3) % paint.length] : 0x4f6a7d));
+  }
   body.castShadow = cab.castShadow = true;
-  scene.add(body, cab);
+  body.frustumCulled = cab.frustumCulled = wheels.frustumCulled = false;
+  scene.add(body, cab, wheels);
   const o = new THREE.Object3D();
   let stopped = 0;
   function update(dt, obstacles) {
@@ -299,8 +324,9 @@ const traffic = (() => {
         hz = uz * c.dir;
       // keep right
       const s = c.dir > 0 ? c.t : e.len - c.t;
-      const px = (c.dir > 0 ? e.a.x : e.b.x) + hx * s - hz * 3.4,
-        pz = (c.dir > 0 ? e.a.z : e.b.z) + hz * s + hx * 3.4;
+      const T = TYPES[c.type];
+      const px = (c.dir > 0 ? e.a.x : e.b.x) + hx * s - hz * T.lane,
+        pz = (c.dir > 0 ? e.a.z : e.b.z) + hz * s + hx * T.lane;
       let want = c.vmax;
       for (const ob of obstacles) {
         const dx = ob.x - px,
@@ -337,17 +363,30 @@ const traffic = (() => {
       c.z = pz;
       c.hx = hx;
       c.hz = hz;
-      const y = (e.deck ? e.deckY : city.terrain.h(px, pz)) + 0.55;
-      o.position.set(px, y, pz);
-      o.rotation.set(0, Math.atan2(hx, hz), 0);
+      const hover = c.type === 2 ? 0.25 + Math.sin(performance.now() / 300 + k) * 0.05 : 0;
+      const y = (e.deck ? e.deckY : city.terrain.h(px, pz)) + 0.08 + hover,
+        ry = Math.atan2(hx, hz);
+      o.rotation.set(0, ry, 0);
+      o.position.set(px, y + T.body[3], pz);
+      o.scale.set(T.body[0], T.body[1], T.body[2]);
       o.updateMatrix();
       body.setMatrixAt(k, o.matrix);
-      o.position.y = y + 0.72;
-      o.translateZ(-0.2);
+      o.position.set(px + hx * T.cab[4], y + T.cab[3], pz + hz * T.cab[4]);
+      o.scale.set(T.cab[0], T.cab[1], T.cab[2]);
       o.updateMatrix();
       cab.setMatrixAt(k, o.matrix);
+      for (let w = 0; w < 4; w++) {
+        const sx = w % 2 ? 1 : -1,
+          sz = w < 2 ? 1 : -1,
+          wb = T.body[2] * 0.3,
+          tr = T.body[0] * 0.48;
+        o.position.set(px + hx * sz * wb + hz * sx * tr, y + 0.34, pz + hz * sz * wb - hx * sx * tr);
+        o.scale.setScalar(c.type === 2 ? 0.001 : c.type === 1 ? 1.1 : 1);
+        o.updateMatrix();
+        wheels.setMatrixAt(k * 4 + w, o.matrix);
+      }
     }
-    body.instanceMatrix.needsUpdate = cab.instanceMatrix.needsUpdate = true;
+    body.instanceMatrix.needsUpdate = cab.instanceMatrix.needsUpdate = wheels.instanceMatrix.needsUpdate = true;
   }
   return { update, cars, get stopped() {
       return stopped;
@@ -812,6 +851,32 @@ function onKey(e) {
   if (e.code === 'KeyN') $('minimap').classList.toggle('off');
   if ((e.code === 'Backspace' || e.code === 'Enter') && mode === 'fly' && !e.repeat) {
     respawnJob();
+  }
+}
+// tough craft: a hard knock is a repair bill, and one left tipped over on the ground rights itself so you can lift again
+const knocks = { tip: 0, last: -9, righting: false };
+function toughStep(dt) {
+  const d = drone;
+  if (!d.tough || !d.armed || d.crashed) return (knocks.righting = false);
+  const up = d.up(),
+    sp = Math.hypot(d.vel.x, d.vel.y, d.vel.z);
+  if (d.contactThisStep && d.lastImpact > 5 && d.time - knocks.last > 1.5) {
+    knocks.last = d.time;
+    const cost = Math.min(money, Math.round((d.lastImpact - 4) * 12));
+    if (cost > 0) addMoney(-cost);
+    toast(`Hard hit at ${d.lastImpact.toFixed(1)} m/s${cost ? `: -$${cost} repairs` : ''}`, 1600);
+  }
+  if (d.contactThisStep && up.y < 0.8 && sp < 2.5) knocks.tip += dt;
+  else if (up.y > 0.93) knocks.tip = 0;
+  knocks.righting = knocks.tip > 0.4 && up.y < 0.93;
+  if (knocks.righting) {
+    // roll it back onto its gear: a turn about the axis that brings its top up, and a little lift off the ground
+    const ax = S.cross(up, v3(0, 1, 0)),
+      l = S.len(ax) || 1,
+      ab = S.qinv(d.q, S.mul(ax, 1 / l)),
+      k = (up.y < 0 ? 5 : 3.5) * dt * 3;
+    d.w = v3(d.w.x * (1 - 4 * dt) + ab.x * k, d.w.y * (1 - 4 * dt) + ab.y * k, d.w.z * (1 - 4 * dt) + ab.z * k);
+    d.vel = v3(d.vel.x * (1 - 2 * dt), Math.max(d.vel.y, 0.6), d.vel.z * (1 - 2 * dt));
   }
 }
 // landed and disarmed on a depot pad: the ground crew swaps the battery

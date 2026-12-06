@@ -35,6 +35,23 @@ own mapping.
 **Assist** (the heavy lifter's default) is a velocity hold: the right stick asks for a speed, the throttle stick's middle holds
 height, and it holds position against the wind.
 
+## Art direction
+
+A dense, layered, lived-in metropolis in a soft, rounded, slightly toy-like 3D look, in the spirit of late-90s adventure
+games such as Mega Man Legends. Rounded corners and bevelled edges, smooth plastic-like surfaces with panel lines and
+rivets, a warm and slightly muted palette (creamy off-whites, soft blues, warm oranges, dusty yellows, muted reds, gentle
+greens) with brighter accents on signs and vehicles, soft light and a hazy horizon. Everything is procedural: geometry,
+canvas textures, signs (invented shop names in English and Japanese). No art files.
+
+- **Layers:** tiered towers with terraces, skybridges between them at different heights, a monorail loop with
+  stations, street level with shopfronts, striped awnings, hanging signs, lamps, carts, cafés and vending machines.
+- **Rooftops:** water towers, dishes, antennas, solar panels, garden beds, laundry lines that sway, steam vents,
+  billboards and screens that cycle adverts, mechanical arms on some skyscrapers.
+- **Life (`src/life.js`):** about a thousand stubby pedestrians and robot companions, rounded cars, vans and
+  hover-scooters, small personal drones, bird flocks, airships and cargo drones, the monorail train, steam.
+- **Distance:** a far skyline all around that fades into haze, and two landmark towers (a domed one with a spire, one
+  with a glowing logo).
+
 ## How it's built
 
 No framework. Pure-JS simulation that runs in Node for tests, plus a Three.js game assembled into one script by `build.py`.
@@ -44,7 +61,8 @@ No framework. Pure-JS simulation that runs in Node for tests, plus a Three.js ga
 | `src/core.js` | Flight core extracted from Open Pro Whooper's `sim.js` (`tools/extract-core.js`, then `tools/patch-core.js`): parts, Betaflight rates, flight controller, 1 kHz drone physics, collision. Sim Quad adds parts for a 5-inch quad and a 12S heavy lifter, body sizes that scale with the frame, a motor solver for any motor size, per-motor current limits, terrain and wind. Edit it here from now on |
 | `src/sling.js` | Rope, hook, winch and sling loads: a damped one-sided spring at 1 kHz, latching, wall bumps, touchdown speed |
 | `src/city.js` | The seeded city: terrain (hills, river, sea), streets and bridges, districts, buildings, rooftops, trees, landmarks, the depot, the supply yard and the renovation site |
-| `src/render.js` | Drawing the city (merged geometry per material, instancing, canvas textures), crafts and loads |
+| `src/render.js` | Drawing the city in its art direction (rounded tiers, facades, signs, street furniture, far skyline; merged geometry and instancing), crafts and loads |
+| `src/life.js` | Pedestrians, robots, small drones, birds, airships, cargo drones, the monorail train, steam |
 | `src/demolition.js` | Breakable structures (brick block, chimney, water tower): chunks that hold until hit hard or left unsupported, then fall as Rapier rigid bodies (`vendor/rapier3d-compat-0.21.0.js`, Apache-2.0) |
 | `src/assist.js` | Assist mode: velocity hold with height hold, shared by the game and the tests |
 | `src/game.js` | Crafts, wind, loads, traffic, jobs and pay, the renovation that finishes, the condemned lot |
