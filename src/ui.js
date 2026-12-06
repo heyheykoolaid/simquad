@@ -163,8 +163,13 @@ function openSettings() {
     $('tiltV').textContent = tl.value + '°';
     if (craftKey === 'courier') tune.camTilt = +tl.value;
   };
-  $('setBody').querySelector('[data-reset]').onclick = () => {
-    if (!confirm('Reset your money and every AC unit you placed?')) return;
+  $('setBody').querySelector('[data-reset]').onclick = e => {
+    // no confirm(): sandboxed viewers block it. The first press asks, the second resets.
+    if (!e.target.dataset.sure) {
+      e.target.dataset.sure = '1';
+      e.target.textContent = 'Press again: resets money and placed units';
+      return;
+    }
     store.set('money', 250);
     store.set('placed', []);
     location.reload();
