@@ -37,6 +37,7 @@ function controlsTick(dt) {
     const m = ['acro', 'angle', 'assist'][ctl.mode];
     if (m && m !== flightMode) setFlightMode(m);
   }
+  if (ctl.reset) respawnJob();
   if (ctl.modeNext) {
     const ms = craft.modes;
     setFlightMode(ms[(ms.indexOf(flightMode) + 1) % ms.length]);

@@ -36,6 +36,36 @@ function closeSetup() {
   if (drone && job) setMode('fly');
   else openTitle();
 }
+// calibration: sticks centred when it starts (the centre), then every stick and slider moved to both ends
+const calib = { on: false, min: [], max: [], mid: [] };
+function startCalib() {
+  const pad = readPad();
+  if (!pad) return toast('No radio or gamepad found');
+  calib.on = true;
+  calib.mid = [...pad.axes];
+  calib.min = [...pad.axes];
+  calib.max = [...pad.axes];
+  renderSetup();
+}
+function finishCalib() {
+  const P = inputCfg[inputCfg.mode];
+  P.cal = {};
+  calib.mid.forEach((m, i) => {
+    if (calib.max[i] - calib.min[i] > 0.4) P.cal[i] = { min: calib.min[i], max: calib.max[i], mid: Math.max(calib.min[i], Math.min(calib.max[i], m)) };
+  });
+  calib.on = false;
+  saveInput();
+  toast(`Calibrated ${Object.keys(P.cal).length} channels`);
+  renderSetup();
+}
+const chName = i => `CH${i + 1}`;
+function sourceOptions(cur, nAx, nBt, withNone = true, axesOnly = false) {
+  let o = withNone ? `<option value="none" ${!cur || cur.src === 'none' ? 'selected' : ''}>None</option>` : '';
+  for (let i = 0; i < nAx; i++) o += `<option value="axis:${i}" ${cur && cur.src !== 'button' && cur.src !== 'none' && cur.i === i ? 'selected' : ''}>${chName(i)}${inputCfg.mode === 'gamepad' ? ` (axis ${i})` : ''}</option>`;
+  if (!axesOnly) for (let i = 0; i < nBt; i++) o += `<option value="button:${i}" ${cur && cur.src === 'button' && cur.i === i ? 'selected' : ''}>Button ${i + 1}</option>`;
+  return o;
+}
+const parseSrc = v => (v === 'none' ? { src: 'none' } : { src: v.split(':')[0], i: +v.split(':')[1] });
 function renderSetup() {
   const P = inputCfg[inputCfg.mode];
   $('devMode').innerHTML = ['radio', 'gamepad', 'keyboard', 'touch']
@@ -49,43 +79,146 @@ function renderSetup() {
     };
   const box = $('setupBody');
   if (padsBlocked && (inputCfg.mode === 'radio' || inputCfg.mode === 'gamepad')) {
-    box.innerHTML = '<p>Radios and gamepads are blocked where this page is embedded. Open the downloaded <b>sim-quad-game.html</b> file in Chrome or Edge to fly with your radio.</p>';
+    box.innerHTML = '<p>Radios and gamepads are blocked where this page is embedded. Open the game on its own page (the downloaded file, or GitHub Pages) in Chrome or Edge to fly with your radio.</p>';
     return;
   }
-  if (!P || !P.axes) {
+  if (!P || !P.ch) {
     box.innerHTML =
       inputCfg.mode === 'keyboard'
         ? `<div class="keys"><div><b>W / S</b> throttle (assist: climb / descend)</div><div><b>Arrows</b> pitch and roll</div><div><b>A / D</b> yaw</div><div><b>Space</b> arm / disarm</div><div><b>M</b> flight mode</div><div><b>H</b> hook release</div><div><b>R / F</b> winch up / down</div><div><b>C</b> camera</div><div><b>J</b> job board · <b>N</b> minimap · <b>Enter</b> reset · <b>Esc</b> pause</div></div>`
-        : `<p>Left stick: climb (assist) or throttle, and yaw. Right stick: pitch and roll. Buttons on the right edge: arm, mode, hook, winch and camera.</p>`;
+        : `<p>Left stick: climb (assist) or throttle, and yaw. Right stick: pitch and roll. Buttons along the bottom: arm, mode, hook, winch and camera.</p>`;
     return;
   }
-  const rows = AX4.map(
-    k => `<div class="axrow"><span>${{ thr: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll' }[k]}</span><canvas data-ax="${k}" width="160" height="14"></canvas>
-      <span class="dim">axis ${P.axes[k].i}</span><button data-learn="${k}">Detect</button><label><input type="checkbox" data-inv="${k}" ${P.axes[k].inv ? 'checked' : ''}> invert</label></div>`
+  const pad = readPad();
+  const nAx = Math.max(8, pad ? pad.axes.length : 0),
+    nBt = pad ? pad.buttons.length : 16;
+  const dev = pad ? describePad(pad) : null;
+  const deadOpts = cur => [0, 0.01, 0.02, 0.05, 0.08, 0.12].map(v => `<option value="${v}" ${Math.abs((cur || 0) - v) < 1e-6 ? 'selected' : ''}>${Math.round(v * 100)}%</option>`).join('');
+  const sticks = AX4.map(
+    k => `<div class="maprow"><span class="fn">${AX_NAMES[k]}</span>
+      <select data-ch="${k}">${sourceOptions(P.ch[k], nAx, 0, false, true)}</select>
+      <label><input type="checkbox" data-inv="${k}" ${P.ch[k].inv ? 'checked' : ''}> Invert</label>
+      ${k === 'thr' ? '<span class="dim">—</span>' : `<select data-dead="${k}" title="Deadband">${deadOpts(P.ch[k].dead)}</select>`}
+      <canvas data-out="${k}" width="140" height="12"></canvas><button data-learn="${k}">Detect</button></div>`
   ).join('');
   const sws = SWITCHES.map(k => {
-    const s = P.sw[k];
-    return `<div class="axrow"><span>${SWITCH_NAMES[k]}</span><span class="swv" data-sw="${k}">–</span><span class="dim">${s ? (s.type === 'axis' ? `axis ${s.i}${s.pos3 ? ' (3-pos)' : ''}` : `button ${s.i}`) : 'none'}</span><button data-learnsw="${k}">Detect</button></div>`;
+    const b = P.sw[k] || { src: 'none' };
+    let extra = '';
+    if (k === 'mode' && b.src === 'axis')
+      extra = ['Low', 'Mid', 'High']
+        .map((n, p) => `<label class="pos">${n} <select data-pos="${p}">${['acro', 'angle', 'assist', 'none'].map(m => `<option ${(b.pos || FLIGHT_MODES)[p] === m ? 'selected' : ''} value="${m}">${m === 'none' ? '—' : m[0].toUpperCase() + m.slice(1)}</option>`).join('')}</select></label>`)
+        .join('');
+    else if (k === 'mode' && b.src === 'button') extra = '<span class="dim">each press: next mode</span>';
+    else if (b.src === 'axis') extra = `<select data-act="${k}">${Object.entries(ACTS).map(([v, t]) => `<option value="${v}" ${(b.act || 'high') === v ? 'selected' : ''}>On ${t}</option>`).join('')}</select>`;
+    else if (b.src === 'button' && k === 'arm') extra = `<select data-act="${k}"><option value="toggle" ${b.act === 'toggle' ? 'selected' : ''}>Press to toggle</option><option value="press" ${b.act !== 'toggle' ? 'selected' : ''}>Armed while held</option></select>`;
+    return `<div class="maprow"><span class="fn">${SWITCH_NAMES[k]}</span><select data-sw="${k}">${sourceOptions(b, nAx, nBt)}</select>
+      ${b.src === 'axis' ? `<label><input type="checkbox" data-swinv="${k}" ${b.inv ? 'checked' : ''}> Invert</label>` : '<span></span>'}
+      <span class="extra">${extra}</span><span class="swv" data-swv="${k}">–</span><button data-learnsw="${k}">Detect</button></div>`;
   }).join('');
-  box.innerHTML = `<h3>Sticks</h3>${rows}<h3>Switches</h3>${sws}<p class="dim">Detect: press it, then move that stick fully or flip that switch. For the throttle, move it from the bottom to the top. Radios: set the USB mode to Joystick (EdgeTX: SYS → USB). Mode 2 is assumed until you detect.</p><div class="allax" id="allAx"></div>`;
-  for (const b of box.querySelectorAll('[data-learn]'))
+  const W = P.winch;
+  const winch = `<div class="maprow"><span class="fn">Winch</span>
+      <select data-wk>${[['switch3', '3-position switch'], ['slider', 'Slider or knob'], ['two', 'Two switches or buttons']].map(([v, t]) => `<option value="${v}" ${W.kind === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      ${
+        W.kind === 'two'
+          ? `<span class="extra">Up <select data-wsw="up">${sourceOptions(W.up, nAx, nBt)}</select> Down <select data-wsw="down">${sourceOptions(W.down, nAx, nBt)}</select></span>`
+          : `<select data-wch>${sourceOptions({ src: 'axis', i: W.i }, nAx, 0, false, true)}</select><label><input type="checkbox" data-winv ${W.inv ? 'checked' : ''}> Invert</label><span class="dim">${W.kind === 'slider' ? 'centre = stop, up = reel in' : 'low = reel in, high = pay out'}</span>`
+      }
+      <span class="swv" data-swv="winch">–</span></div>`;
+  box.innerHTML = `
+    <div class="devline">${dev ? `${dev.kind === 'radio' ? '📡' : '🎮'} <b>${dev.name}</b> · ${pad.axes.length} channels, ${pad.buttons.length} buttons · this mapping is saved for this device` : 'Plug in and press any switch to see it here.'}</div>
+    <h3>All channels</h3><div class="chgrid" id="chGrid"></div>
+    <h3>Sticks</h3>${sticks}
+    <div class="row2"><label><input type="checkbox" id="thrC" ${P.thrCentered ? 'checked' : ''}> Throttle stick springs to centre (gamepads)</label></div>
+    <h3>Switches</h3>${sws}${winch}
+    <div class="btns left">
+      ${calib.on ? '<button id="calDone" class="sel">Finish calibration</button><span class="dim">Move every stick, slider and switch to both ends, then finish.</span>' : '<button id="calGo">Calibrate channels</button>'}
+      <button id="preAETR">Order AETR</button><button id="preTAER">Order TAER</button><button id="preReset">Reset this device</button>
+    </div>
+    <p class="dim">Pick a channel for each function, or press Detect and move the stick or flip the switch. Radios: set USB to Joystick (EdgeTX: SYS → USB). Stick mode (1/2) is set on the radio; here you set which channel does what.</p>`;
+  // wiring
+  const q = sel => box.querySelectorAll(sel);
+  const changed = () => {
+    saveInput();
+    renderSetup();
+  };
+  for (const e of q('[data-ch]'))
+    e.onchange = () => {
+      P.ch[e.dataset.ch].i = parseSrc(e.value).i;
+      changed();
+    };
+  for (const e of q('[data-inv]'))
+    e.onchange = () => {
+      P.ch[e.dataset.inv].inv = e.checked;
+      saveInput();
+    };
+  for (const e of q('[data-dead]'))
+    e.onchange = () => {
+      P.ch[e.dataset.dead].dead = +e.value;
+      saveInput();
+    };
+  for (const e of q('[data-sw]'))
+    e.onchange = () => {
+      const k = e.dataset.sw,
+        src = parseSrc(e.value);
+      P.sw[k] = { ...src, inv: false, act: src.src === 'button' ? (k === 'arm' ? 'toggle' : 'press') : 'high', pos: P.sw[k] && P.sw[k].pos };
+      changed();
+    };
+  for (const e of q('[data-swinv]'))
+    e.onchange = () => {
+      P.sw[e.dataset.swinv].inv = e.checked;
+      saveInput();
+    };
+  for (const e of q('[data-act]'))
+    e.onchange = () => {
+      P.sw[e.dataset.act].act = e.value;
+      saveInput();
+    };
+  for (const e of q('[data-pos]'))
+    e.onchange = () => {
+      const pos = [...(P.sw.mode.pos || FLIGHT_MODES)];
+      pos[+e.dataset.pos] = e.value;
+      P.sw.mode.pos = pos;
+      saveInput();
+    };
+  const wk = box.querySelector('[data-wk]');
+  wk.onchange = () => {
+    W.kind = wk.value;
+    changed();
+  };
+  const wch = box.querySelector('[data-wch]');
+  if (wch)
+    wch.onchange = () => {
+      W.i = parseSrc(wch.value).i;
+      saveInput();
+    };
+  const winv = box.querySelector('[data-winv]');
+  if (winv)
+    winv.onchange = () => {
+      W.inv = winv.checked;
+      saveInput();
+    };
+  for (const e of q('[data-wsw]'))
+    e.onchange = () => {
+      W[e.dataset.wsw] = { ...parseSrc(e.value), act: 'high' };
+      saveInput();
+    };
+  $('thrC').onchange = () => {
+    P.thrCentered = $('thrC').checked;
+    saveInput();
+  };
+  for (const b of q('[data-learn]'))
     b.onclick = () => {
       b.textContent = 'Move it…';
       startLearn(b.dataset.learn, r => {
         if (r && r.type === 'axis') {
-          P.axes[b.dataset.learn].i = r.i;
-          P.axes[b.dataset.learn].inv = b.dataset.learn === 'pitch' || b.dataset.learn === 'thr' ? r.v < 0 : r.v < 0;
+          P.ch[b.dataset.learn].i = r.i;
+          P.ch[b.dataset.learn].inv = r.v < 0 && b.dataset.learn !== 'thr';
           saveInput();
         }
         renderSetup();
       });
     };
-  for (const b of box.querySelectorAll('[data-inv]'))
-    b.onchange = () => {
-      P.axes[b.dataset.inv].inv = b.checked;
-      saveInput();
-    };
-  for (const b of box.querySelectorAll('[data-learnsw]'))
+  for (const b of q('[data-learnsw]'))
     b.onclick = () => {
       b.textContent = 'Flip it…';
       const k = b.dataset.learnsw;
@@ -93,37 +226,84 @@ function renderSetup() {
         if (r) {
           if (r.type === 'axis') {
             const v = pad.axes[r.i];
-            P.sw[k] = k === 'mode' ? { type: 'axis', i: r.i, th: 0, pos3: true } : k === 'winchUp' && v < 0 ? { type: 'axis', i: r.i, th: -0.5, below: true } : { type: 'axis', i: r.i, th: v > 0 ? 0.5 : -0.5, below: v < 0 };
-          } else P.sw[k] = { type: 'button', i: r.i, toggle: k === 'arm' && inputCfg.mode === 'gamepad', toggle3: k === 'mode' && inputCfg.mode === 'gamepad' };
+            P.sw[k] = { src: 'axis', i: r.i, inv: false, act: v > 0 ? 'high' : 'low', pos: P.sw[k] && P.sw[k].pos };
+          } else P.sw[k] = { src: 'button', i: r.i, act: k === 'arm' && inputCfg.mode === 'gamepad' ? 'toggle' : 'press' };
           saveInput();
         }
         renderSetup();
       });
     };
+  if ($('calGo')) $('calGo').onclick = startCalib;
+  if ($('calDone')) $('calDone').onclick = finishCalib;
+  const order = o => {
+    Object.assign(P.ch.roll, { i: o.indexOf('A') });
+    Object.assign(P.ch.pitch, { i: o.indexOf('E') });
+    Object.assign(P.ch.thr, { i: o.indexOf('T') });
+    Object.assign(P.ch.yaw, { i: o.indexOf('R') });
+    changed();
+  };
+  $('preAETR').onclick = () => order('AETR');
+  $('preTAER').onclick = () => order('TAER');
+  $('preReset').onclick = () => {
+    const dev = P.device;
+    inputCfg[inputCfg.mode] = inputCfg.mode === 'radio' ? radioDefaults() : gamepadDefaults();
+    inputCfg[inputCfg.mode].device = dev;
+    changed();
+  };
 }
 function drawSetup() {
   const P = inputCfg[inputCfg.mode];
-  if (!P || !P.axes) return;
+  if (!P || !P.ch) return;
   const pad = readPad();
-  for (const c of document.querySelectorAll('#setupBody canvas[data-ax]')) {
+  if (calib.on && pad)
+    pad.axes.forEach((v, i) => {
+      calib.min[i] = Math.min(calib.min[i] ?? v, v);
+      calib.max[i] = Math.max(calib.max[i] ?? v, v);
+    });
+  const bar = (c, v, lin) => {
     const g = c.getContext('2d'),
-      v = axisVal(pad, P.axes[c.dataset.ax]);
-    g.clearRect(0, 0, c.width, c.height);
+      W = c.width,
+      H = c.height;
+    g.clearRect(0, 0, W, H);
     g.fillStyle = '#2a2f36';
-    g.fillRect(0, 0, c.width, c.height);
+    g.fillRect(0, 0, W, H);
     g.fillStyle = '#ffd23f';
-    const x = ((v + 1) / 2) * c.width;
-    g.fillRect(Math.min(x, c.width / 2), 2, Math.abs(x - c.width / 2), c.height - 4);
+    const x = ((v + 1) / 2) * W;
+    if (lin) g.fillRect(0, 2, x, H - 4);
+    else g.fillRect(Math.min(x, W / 2), 2, Math.abs(x - W / 2), H - 4);
     g.fillStyle = '#fff';
-    g.fillRect(x - 1, 0, 2, c.height);
+    g.fillRect(x - 1, 0, 2, H);
+  };
+  for (const c of document.querySelectorAll('#setupBody canvas[data-out]')) bar(c, axisVal(pad, P.ch[c.dataset.out]), c.dataset.out === 'thr');
+  for (const el of document.querySelectorAll('#setupBody [data-swv]')) {
+    const k = el.dataset.swv;
+    let v;
+    if (k === 'winch') {
+      const w = winchVal(pad, P.winch);
+      v = w < -0.05 ? 'REEL IN' : w > 0.05 ? 'PAY OUT' : 'stop';
+      el.className = 'swv' + (Math.abs(w) > 0.05 ? ' on' : '');
+    } else if (k === 'mode' && P.sw.mode && P.sw.mode.src === 'axis') {
+      const p = switchVal(pad, P.sw.mode, true);
+      v = p === null ? '–' : ((P.sw.mode.pos || FLIGHT_MODES)[p] || '—').toUpperCase();
+      el.className = 'swv on';
+    } else {
+      const s = switchVal(pad, P.sw[k]);
+      v = s === null ? '–' : s ? 'ON' : 'off';
+      el.className = 'swv' + (s ? ' on' : '');
+    }
+    el.textContent = v;
   }
-  for (const el of document.querySelectorAll('#setupBody [data-sw]')) {
-    const v = switchVal(pad, P.sw[el.dataset.sw]);
-    el.textContent = v === null ? '–' : typeof v === 'number' ? ['pos 1', 'pos 2', 'pos 3'][v] : v ? 'ON' : 'off';
-    el.className = 'swv' + (v ? ' on' : '');
+  // every channel and button, live
+  const grid = $('chGrid');
+  if (grid && pad) {
+    if (grid.childElementCount !== pad.axes.length + 1) {
+      grid.innerHTML =
+        pad.axes.map((_, i) => `<div class="chc"><span>${chName(i)}</span><canvas width="90" height="10" data-raw="${i}"></canvas></div>`).join('') +
+        `<div class="chc btnrow" id="btnRow"></div>`;
+    }
+    for (const c of grid.querySelectorAll('canvas[data-raw]')) bar(c, rawChan(pad, +c.dataset.raw), false);
+    $('btnRow').innerHTML = pad.buttons.map((b, i) => `<i class="${b.pressed ? 'on' : ''}" title="Button ${i + 1}">${i + 1}</i>`).join('');
   }
-  const all = $('allAx');
-  if (all && pad) all.textContent = 'Raw axes: ' + pad.axes.map((a, i) => `${i}:${a.toFixed(2)}`).join('  ');
 }
 
 // ---- settings

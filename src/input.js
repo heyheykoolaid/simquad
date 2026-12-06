@@ -17,55 +17,66 @@ const takeKey = c => {
   return v;
 };
 
+// ---- the mapping. A radio shows up as a USB joystick whose axes are its channels (CH1 = axis 0 …); a gamepad has axes and
+// buttons. Every function the game needs is bound to a source the player picks: a channel or a button, inverted or not,
+// with a deadband, and for switches which positions count as on. Channels can be calibrated (endpoints and centre).
+// Mappings are kept per device, so each radio or gamepad remembers its own.
 const AX4 = ['thr', 'yaw', 'pitch', 'roll'];
-const SWITCHES = ['arm', 'mode', 'hook', 'winchUp', 'winchDown', 'cam'];
-const SWITCH_NAMES = { arm: 'Arm', mode: 'Flight mode (acro / angle / assist)', hook: 'Hook release', winchUp: 'Winch up', winchDown: 'Winch down', cam: 'Camera' };
-const defAxes = (thr, yaw, pitch, roll, invP, invT) => ({
-  thr: { i: thr, inv: !!invT, min: -1, max: 1 },
-  yaw: { i: yaw, inv: false, min: -1, max: 1 },
-  pitch: { i: pitch, inv: !!invP, min: -1, max: 1 },
-  roll: { i: roll, inv: false, min: -1, max: 1 }
-});
-const DEFAULT_INPUT = {
-  mode: 'keyboard',
-  radio: {
-    device: null,
-    axes: defAxes(2, 3, 1, 0, false, false),
-    // EdgeTX's USB joystick sends channels 5-8 as axes 4-7 by default: arm on CH5, mode on CH6, hook on CH7, winch on CH8 (3-pos)
-    sw: {
-      arm: { type: 'axis', i: 4, th: 0.5 },
-      mode: { type: 'axis', i: 5, th: 0, pos3: true },
-      hook: { type: 'axis', i: 6, th: 0.5 },
-      winchUp: { type: 'axis', i: 7, th: -0.5, below: true },
-      winchDown: { type: 'axis', i: 7, th: 0.5 },
-      cam: null
-    },
-    winchAxis: null, // a slider instead of switches: { i, inv }
-    deadband: 0.005
+const AX_NAMES = { thr: 'Throttle', yaw: 'Yaw', pitch: 'Pitch', roll: 'Roll' };
+const SWITCHES = ['arm', 'mode', 'hook', 'cam', 'reset'];
+const SWITCH_NAMES = { arm: 'Arm', mode: 'Flight mode', hook: 'Hook release', cam: 'Camera', reset: 'Reset to start' };
+const FLIGHT_MODES = ['acro', 'angle', 'assist'];
+const ACTS = { high: 'when high', notLow: 'when mid or high', low: 'when low', notHigh: 'when mid or low' };
+const radioDefaults = () => ({
+  device: null,
+  // AETR, EdgeTX's default channel order: CH1 roll, CH2 pitch, CH3 throttle, CH4 yaw; CH5 arm, CH6 mode, CH7 hook, CH8 winch
+  ch: { thr: { i: 2, inv: false, dead: 0, lin: true }, yaw: { i: 3, inv: false, dead: 0.01 }, pitch: { i: 1, inv: false, dead: 0.01 }, roll: { i: 0, inv: false, dead: 0.01 } },
+  sw: {
+    arm: { src: 'axis', i: 4, inv: false, act: 'high' },
+    mode: { src: 'axis', i: 5, inv: false, pos: ['acro', 'angle', 'assist'] },
+    hook: { src: 'axis', i: 6, inv: false, act: 'high' },
+    cam: { src: 'none' },
+    reset: { src: 'none' }
   },
-  gamepad: {
-    device: null,
-    axes: defAxes(1, 0, 3, 2, true, true),
-    sw: {
-      arm: { type: 'button', i: 9, toggle: true },
-      mode: { type: 'button', i: 8, toggle3: true },
-      hook: { type: 'button', i: 0 },
-      winchUp: { type: 'button', i: 5 },
-      winchDown: { type: 'button', i: 4 },
-      cam: { type: 'button', i: 3 }
-    },
-    deadband: 0.08,
-    thrCentered: true
-  }
-};
+  winch: { kind: 'switch3', i: 7, inv: false, dead: 0.1, up: { src: 'none' }, down: { src: 'none' } },
+  cal: {},
+  thrCentered: false
+});
+const gamepadDefaults = () => ({
+  device: null,
+  ch: { thr: { i: 1, inv: true, dead: 0.08, lin: true }, yaw: { i: 0, inv: false, dead: 0.08 }, pitch: { i: 3, inv: true, dead: 0.08 }, roll: { i: 2, inv: false, dead: 0.08 } },
+  sw: {
+    arm: { src: 'button', i: 9, act: 'toggle' },
+    mode: { src: 'button', i: 8 },
+    hook: { src: 'button', i: 0, act: 'press' },
+    cam: { src: 'button', i: 3, act: 'press' },
+    reset: { src: 'button', i: 1, act: 'press' }
+  },
+  winch: { kind: 'two', i: 7, inv: false, dead: 0.1, up: { src: 'button', i: 5, act: 'press' }, down: { src: 'button', i: 4, act: 'press' } },
+  cal: {},
+  thrCentered: true
+});
+const DEFAULT_INPUT = { mode: 'keyboard', radio: radioDefaults(), gamepad: gamepadDefaults(), profiles: {} };
 function loadInput() {
   const d = JSON.parse(JSON.stringify(DEFAULT_INPUT)),
-    s = store.get('input', null);
+    s = store.get('input2', null);
   if (!s) return d;
-  return { ...d, ...s, radio: { ...d.radio, ...(s.radio || {}), sw: { ...d.radio.sw, ...((s.radio || {}).sw || {}) } }, gamepad: { ...d.gamepad, ...(s.gamepad || {}), sw: { ...d.gamepad.sw, ...((s.gamepad || {}).sw || {}) } } };
+  const merge = (def, v) => ({ ...def, ...(v || {}), ch: { ...def.ch, ...((v || {}).ch || {}) }, sw: { ...def.sw, ...((v || {}).sw || {}) }, winch: { ...def.winch, ...((v || {}).winch || {}) }, cal: { ...((v || {}).cal || {}) } });
+  return { ...d, ...s, radio: merge(d.radio, s.radio), gamepad: merge(d.gamepad, s.gamepad), profiles: s.profiles || {} };
 }
 let inputCfg = loadInput();
-const saveInput = () => store.set('input', inputCfg);
+const saveInput = () => {
+  // keep a copy per device too
+  for (const k of ['radio', 'gamepad']) if (inputCfg[k].device) inputCfg.profiles[inputCfg[k].device] = JSON.parse(JSON.stringify(inputCfg[k]));
+  store.set('input2', inputCfg);
+};
+// a device we have a mapping for: use it
+function useProfile(kind, id) {
+  const pr = inputCfg.profiles[id];
+  if (pr) inputCfg[kind] = JSON.parse(JSON.stringify(pr));
+  else if (inputCfg[kind].device && inputCfg[kind].device !== id) inputCfg[kind] = kind === 'radio' ? radioDefaults() : gamepadDefaults();
+  inputCfg[kind].device = id;
+}
 /*INPUT_DETECT*/
 // Some viewers (an embedded page such as the claude.ai artifact frame) forbid the Gamepad API: getGamepads throws.
 // Ask once; if it is blocked, fall back to keyboard / touch and say so in the menus instead of throwing every frame.
@@ -90,29 +101,53 @@ function readPad(kind = inputCfg.mode) {
 addEventListener('gamepadconnected', e => {
   const d = describePad(e.gamepad);
   if (!d) return;
-  if (inputCfg.mode === 'keyboard' || inputCfg.mode === 'touch') {
+  if (inputCfg.mode === 'keyboard' || inputCfg.mode === 'touch' || (inputCfg.mode === d.kind && inputCfg[d.kind].device !== e.gamepad.id)) {
     inputCfg.mode = d.kind;
-    inputCfg[d.kind].device = e.gamepad.id;
+    useProfile(d.kind, e.gamepad.id);
     saveInput();
     toast(`${d.kind === 'radio' ? '📡 Radio' : '🎮 Gamepad'} connected: ${d.name}`);
   }
 });
-function axisVal(pad, a) {
-  if (!pad || !a || pad.axes[a.i] === undefined) return 0;
-  let v = pad.axes[a.i];
-  v = ((v - a.min) / (a.max - a.min || 1)) * 2 - 1;
-  v = Math.max(-1, Math.min(1, v));
-  return a.inv ? -v : v;
-}
-function switchVal(pad, s) {
-  if (!pad || !s) return null;
-  if (s.type === 'axis') {
-    const v = pad.axes[s.i];
-    if (v === undefined) return null;
-    if (s.pos3) return v < -0.33 ? 0 : v > 0.33 ? 2 : 1;
-    return s.below ? v < s.th : v > s.th;
+// a channel's value, -1..1, through its calibration (endpoints and centre) if it has one
+function rawChan(pad, i, lin) {
+  if (!pad || pad.axes[i] === undefined) return 0;
+  let v = pad.axes[i];
+  const c = (inputCfg[inputCfg.mode] || {}).cal?.[i];
+  if (c && c.max - c.min > 0.2) {
+    if (lin) v = ((v - c.min) / (c.max - c.min)) * 2 - 1;
+    else v = v >= c.mid ? (v - c.mid) / (c.max - c.mid || 1) : (v - c.mid) / (c.mid - c.min || 1);
   }
-  return !!(pad.buttons[s.i] && pad.buttons[s.i].pressed);
+  return Math.max(-1, Math.min(1, v));
+}
+// a stick binding → -1..1 (throttle: linear end to end), inverted, with its deadband taken out of the middle
+function axisVal(pad, b) {
+  if (!pad || !b) return 0;
+  let v = rawChan(pad, b.i, b.lin);
+  if (b.inv) v = -v;
+  const dz = b.dead || 0;
+  if (!b.lin && dz) v = Math.abs(v) < dz ? 0 : Math.sign(v) * ((Math.abs(v) - dz) / (1 - dz));
+  return v;
+}
+// a switch binding → true / false (or, for a 3-position channel asked for its position, 0 / 1 / 2)
+function switchVal(pad, s, pos3) {
+  if (!pad || !s || s.src === 'none' || s.i === undefined) return null;
+  if (s.src === 'button') return !!(pad.buttons[s.i] && pad.buttons[s.i].pressed);
+  if (pad.axes[s.i] === undefined) return null;
+  let v = rawChan(pad, s.i);
+  if (s.inv) v = -v;
+  if (pos3) return v < -0.33 ? 0 : v > 0.33 ? 2 : 1;
+  return { high: v > 0.5, notLow: v > -0.5, low: v < -0.5, notHigh: v < 0.5 }[s.act || 'high'];
+}
+// the winch: a 3-position switch (low = up, high = down), a slider or knob (centre = stop), or two switches / buttons
+function winchVal(pad, W) {
+  if (!pad || !W) return 0;
+  if (W.kind === 'switch3') {
+    if (pad.axes[W.i] === undefined) return 0;
+    const p = switchVal(pad, { src: 'axis', i: W.i, inv: W.inv }, true);
+    return p === 0 ? -1 : p === 2 ? 1 : 0;
+  }
+  if (W.kind === 'slider') return axisVal(pad, { i: W.i, inv: W.inv, dead: W.dead || 0.1 });
+  return (switchVal(pad, W.down) ? 1 : 0) - (switchVal(pad, W.up) ? 1 : 0);
 }
 
 // ---- touch: two virtual sticks (left: throttle / climb and yaw, right: pitch and roll) and a few buttons
@@ -175,37 +210,38 @@ let padToggles = { arm: false, mode: null };
 function readControls(dt) {
   const out = { thr: 0, yaw: 0, pitch: 0, roll: 0, arm: null, mode: null, hook: false, winch: 0, cam: false, source: inputCfg.mode, thrCentered: false };
   const P = inputCfg[inputCfg.mode];
-  const pad = P && P.axes ? readPad() : null;
+  const pad = P && P.ch ? readPad() : null;
   if (pad) {
-    const A = P.axes;
+    const A = P.ch;
     const t = axisVal(pad, A.thr);
-    out.thr = P.thrCentered ? Math.max(0, Math.min(1, (t + 1) / 2)) : (t + 1) / 2;
+    out.thr = Math.max(0, Math.min(1, (t + 1) / 2));
     out.yaw = axisVal(pad, A.yaw);
     out.pitch = axisVal(pad, A.pitch);
     out.roll = axisVal(pad, A.roll);
-    for (const k of ['yaw', 'pitch', 'roll']) if (Math.abs(out[k]) < P.deadband) out[k] = 0;
     const sw = P.sw || {};
     const edge = k => {
       const v = switchVal(pad, sw[k]);
       const was = prevSw[k];
       prevSw[k] = v;
-      return v && !was;
+      return !!v && !was;
     };
-    if (sw.arm) {
-      if (sw.arm.toggle) {
+    if (sw.arm && sw.arm.src !== 'none') {
+      if (sw.arm.src === 'button' && sw.arm.act === 'toggle') {
         if (edge('arm')) padToggles.arm = !padToggles.arm;
         out.arm = padToggles.arm;
       } else out.arm = !!switchVal(pad, sw.arm);
     }
-    if (sw.mode) {
-      if (sw.mode.toggle3) {
-        if (edge('mode')) out.modeNext = true;
-      } else out.mode = switchVal(pad, sw.mode);
+    if (sw.mode && sw.mode.src === 'button') {
+      if (edge('mode')) out.modeNext = true;
+    } else if (sw.mode && sw.mode.src === 'axis') {
+      const p = switchVal(pad, sw.mode, true);
+      const m = p === null ? null : (sw.mode.pos || FLIGHT_MODES)[p];
+      out.mode = m && m !== 'none' ? FLIGHT_MODES.indexOf(m) : null;
     }
     out.hook = edge('hook');
-    if (P.winchAxis) out.winch = axisVal(pad, P.winchAxis);
-    else out.winch = (switchVal(pad, sw.winchDown) ? 1 : 0) - (switchVal(pad, sw.winchUp) ? 1 : 0);
     out.cam = edge('cam');
+    out.reset = edge('reset');
+    out.winch = winchVal(pad, P.winch);
     out.thrCentered = !!P.thrCentered;
   } else if (inputCfg.mode === 'touch' || touch.on) {
     out.source = 'touch';
