@@ -195,6 +195,12 @@
       SITE = cellAt(2, -1),
       YARD = cellAt(-1, 2);
     for (const c of [DEPOT, PARK, SITE, YARD]) if (c) c.city = true;
+    // the condemned lot: a flat city block a short hop from the depot, cleared by the wrecking drone
+    const DEMO = cells
+      .filter(c => c.city && ![DEPOT, PARK, SITE, YARD].includes(c) && c.max - c.min < 4 && (c.district === 'midtown' || c.district === 'suburb'))
+      .map(c => ({ c, d: Math.hypot(c.cx - DEPOT.cx, c.cz - DEPOT.cz) }))
+      .filter(o => o.d > 150)
+      .sort((a, b) => a.d - b.d)[0].c;
     // roads: between two city or special cells, or over the river between two city cells
     const roadSeg = (ax, az, bx, bz) => {
       const midx = (ax + bx) / 2,
@@ -338,6 +344,10 @@
       const { cx, cz } = c;
       if (c === DEPOT) {
         c.special = 'depot';
+        continue;
+      }
+      if (c === DEMO) {
+        c.special = 'demo';
         continue;
       }
       if (c === YARD) {
@@ -488,6 +498,22 @@
       for (let k = 0; k < 4; k++) props.push({ kind: 'pallet', x: cx - 16 + k * 3.5, y, z: cz + 14 });
       return { x: cx, z: cz, y, bed: v3(cx, y + 1.4, cz) };
     })();
+    const demo = (() => {
+      const { cx, cz } = DEMO,
+        y = terrainH(cx, cz);
+      flatten(cx - 40, cx + 40, cz - 40, cz + 40, y, 6);
+      return {
+        x: cx,
+        z: cz,
+        y,
+        name: 'the condemned lot',
+        structures: [
+          { kind: 'block', name: 'Old brick block', o: v3(cx - 14, y, cz + 2) },
+          { kind: 'chimney', name: 'Factory chimney', o: v3(cx + 18, y, cz - 20) },
+          { kind: 'tower', name: 'Water tower', o: v3(cx + 18, y, cz + 18) }
+        ]
+      };
+    })();
     const site = buildings.find(b => b.site);
     if (site) {
       // three pads for AC units on the renovation's roof
@@ -509,6 +535,7 @@
       depot,
       yard,
       site,
+      demo,
       park: PARK,
       cells,
       size: SIZE,

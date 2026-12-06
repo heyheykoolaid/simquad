@@ -107,7 +107,7 @@
       const Lr = this.len + (this.extra || 0);
       if (this.extra) this.extra = Math.max(0, this.extra - 0.6 * dt);
       if (dist > Lr) T = Math.max(0, k * (dist - Lr) + c * dot(sub(this.endVel, va), u));
-      T = Math.min(T, 12 * m * G); // a hard yank is limited (the line stretches, the hook slips)
+      T = Math.min(T, (this.maxG || 5) * m * G); // a hard yank is limited (the line stretches, a shock absorber in the hook takes it)
       this.tension = T;
       // forces on the end: gravity, rope, air drag (the load's own drag in the wind the drone feels)
       const wind = d.windV || v3();
@@ -140,10 +140,28 @@
       // walls: the load (or hook) is pushed out of the sides of boxes it swings into
       {
         const cy = L ? np.y - L.strap - L.half.y : np.y,
-          rr = L ? Math.max(L.half.x, L.half.y, L.half.z) * 0.85 : 0.08;
+          rr = L ? L.radius || Math.max(L.half.x, L.half.y, L.half.z) * 0.85 : 0.08;
         for (const pr of this._near(world, np)) {
           const hit = S.sphereVs(pr, v3(np.x, cy, np.z), rr);
-          if (!hit || hit.n.y > 0.7) continue;
+          if (!hit || (hit.n.y > 0.7 && !pr.chunk)) continue;
+          // caught on a chunk with the rope hauling hard: the pull works it loose over a second or two
+          if (pr.chunk && this.onStrain && T > 2 * m * G) this.onStrain(pr.chunk, T, dt);
+          // a demolition chunk: a hard enough hit knocks it loose and the load carries on through, slower
+          if (pr.chunk && this.onChunk) {
+            const vin = dot(nv, hit.n);
+            if (vin < 0) {
+              const mB = L ? L.mass : this.hookMass,
+                mc = pr.chunk.mass;
+              if (this.onChunk(pr.chunk, -vin * mB * 1.3, hit.n)) {
+                nv = sub(nv, mul(hit.n, vin * (mc / (mB + mc))));
+                continue;
+              }
+            }
+            if (hit.n.y > 0.7) continue;
+          } else if (this.onWall) {
+            const vin = dot(nv, hit.n);
+            if (vin < -2) this.onWall(pr, -vin);
+          }
           np = add(np, mul(hit.n, hit.d));
           const vn = dot(nv, hit.n);
           if (vn < 0) {
@@ -171,7 +189,7 @@
         d.w = add(d.w, v3((tq.x / I.x) * dt, (tq.y / I.y) * dt, (tq.z / I.z) * dt));
       }
       // release
-      if (ctl.release && L) {
+      if (ctl.release && L && !this.noRelease) {
         this.drop(d.time || 0);
       }
       // latch onto a loose load the hook touches (its lifting point: the middle of its top)

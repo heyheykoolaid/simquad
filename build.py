@@ -13,8 +13,10 @@ game = game.replace('/*INPUT_DETECT*/', (src / 'input-detect.js').read_text())
 for key, text in [
     ('THREE', (root / 'vendor' / 'three-r160.min.js').read_text()),
     ('CORE', (src / 'core.js').read_text()),
-    ('SLING', (src / 'sling.js').read_text()),
+    ('SLING', (src / 'sling.js').read_text() + '\n' + (src / 'assist.js').read_text()),
     ('CITY', (src / 'city.js').read_text()),
+    ('RAPIER', (root / 'vendor' / 'rapier3d-compat-0.21.0.js').read_text()),
+    ('DEMO', (src / 'demolition.js').read_text()),
     ('GAME', game),
 ]:
     t = t.replace('/*%s*/' % key, esc(text), 1)

@@ -180,6 +180,7 @@ function openSettings() {
     }
     store.set('money', 250);
     store.set('placed', []);
+    store.set('demolished', false);
     location.reload();
   };
   showPanel('settings');
@@ -190,6 +191,7 @@ function wire() {
   $('bJobs').onclick = openJobs;
   $('bFreeC').onclick = () => freeFly('courier');
   $('bFreeW').onclick = () => freeFly('workhorse');
+  $('bFreeX').onclick = () => freeFly('wrecker');
   $('bSetup').onclick = openSetup;
   $('bSettings').onclick = openSettings;
   $('setupDone').onclick = closeSetup;
@@ -218,4 +220,4 @@ setCraft('courier');
 restorePlaced();
 openTitle();
 requestAnimationFrame(frame);
-window.__sq = { SIMCFG, city, craft: () => craft, craftKey: () => craftKey, flightMode: () => flightMode, setFlightMode, wind, get drone() { return drone; }, get sling() { return sling; }, get job() { return job; }, startJob, freeFly, get mode() { return mode; }, setMode, traffic, world, loads: () => loads, camMode: m => (m ? (camMode = m) : camMode), siteCheck };
+window.__sq = { SIMCFG, demoState, city, craft: () => craft, craftKey: () => craftKey, flightMode: () => flightMode, setFlightMode, wind, get drone() { return drone; }, get sling() { return sling; }, get job() { return job; }, startJob, freeFly, get mode() { return mode; }, setMode, traffic, world, loads: () => loads, camMode: m => (m ? (camMode = m) : camMode), siteCheck };

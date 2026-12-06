@@ -115,6 +115,16 @@ const CRAFTS = {
     chase: [10, 4]
   }
 };
+// the wrecker: the heavy lifter with an 18 kg steel ball on a long line (the hook sits close under the body, and a shock
+// absorber limits the yank when the ball stops dead against a wall)
+CRAFTS.wrecker = {
+  ...CRAFTS.workhorse,
+  name: 'Wrecker',
+  preset: 'Wrecker heavy lift',
+  sling: { hook: v3(0, -0.12, 0), len: 14, minLen: 3, maxLen: 30, winch: true, winchSpeed: 2, hookMass: 2, stiff: 8, maxG: 3, noRelease: true },
+  ball: { mass: 18, radius: 0.3 },
+  chase: [14, 6]
+};
 let craftKey = 'courier',
   craft = CRAFTS.courier;
 let params = null,
@@ -139,32 +149,55 @@ function setCraft(key, at) {
   if (!craft.modes.includes(flightMode)) flightMode = craft.modes[0];
   tune.flightMode = flightMode === 'assist' ? 'angle' : flightMode;
   drone = new S.Drone(params, tune, world);
+  pilotAssist = new Assist.Assist(craft, params);
   sling = new SL.Sling(craft.sling);
+  sling.noRelease = !!craft.sling.noRelease;
+  sling.maxG = craft.sling.maxG || 5;
   sling.onPick = ld => job && jobEvent('pick', ld);
   sling.onDrop = ld => job && jobEvent('drop', ld);
+  sling.onChunk = (c, J, n) => (demoState.D ? demoState.D.hit(c, J, n) : false);
+  sling.onStrain = (c, F, dt) => demoState.D && demoState.D.strain(c, F, dt);
+  sling.onWall = (pr, sp) => job && job.type === 'demo' && demoNeighbourHit(pr, sp);
+  if (ballLoad) {
+    removeLoad(ballLoad);
+    ballLoad = null;
+  }
   if (craftMesh) scene.remove(craftMesh);
   craftMesh = buildCraftMesh(key, params);
   scene.add(craftMesh);
   ropeLine.visible = hookMesh.visible = true;
-  hookMesh.scale.setScalar(key === 'workhorse' ? 1.6 : 0.4);
+  hookMesh.scale.setScalar(key !== 'courier' ? 1.6 : 0.4);
   LOOK.range = craft.range;
   const lk = store.get('look', 'auto');
   LOOK.mode = lk === 'auto' ? craft.look : lk;
-  if (camMode === 'belly' && key !== 'workhorse') camMode = 'fpv';
+  if (camMode === 'belly' && key === 'courier') camMode = 'fpv';
   spawn(at);
   setFpvFov();
 }
 function padSpawn() {
   const p = city.depot.pads[craft.pad];
-  return { pos: v3(p.x, p.y + (craftKey === 'workhorse' ? 0.45 : 0.03), p.z), yaw: Math.PI * 0.75 };
+  return { pos: v3(p.x, p.y + (craftKey !== 'courier' ? 0.45 : 0.03), p.z), yaw: Math.PI * 0.75 };
 }
-let spawnAt = null;
+let spawnAt = null,
+  ballLoad = null;
 function spawn(at) {
   spawnAt = at || padSpawn();
   drone.reset({ pos: spawnAt.pos, yaw: spawnAt.yaw });
   drone.armed = false;
   sling.load = null;
   sling.reset(drone);
+  // the wrecker always carries its ball
+  if (craft.ball) {
+    if (!ballLoad) {
+      ballLoad = addLoad(SL.makeLoad({ id: 'ball', kind: 'ball', pos: v3(), half: v3(0.28, 0.28, 0.28), mass: craft.ball.mass, cdA: 0.2, strap: 0.15 }));
+      ballLoad.radius = craft.ball.radius;
+    }
+    const a = sling.attachPoint(drone);
+    ballLoad.pos = v3(a.x + 1.5, city.terrain.h(a.x + 1.5, a.z) + 0.3, a.z);
+    ballLoad.vel = v3();
+    ballLoad.carried = false;
+    sling.pick(ballLoad, a);
+  }
   pilotAssist.reset();
   crashT = 0;
 }
@@ -185,50 +218,7 @@ function setFlightMode(m) {
 
 // ---- assist: sticks ask for a velocity (pitch / roll), a climb rate (throttle stick, middle = hold) and a yaw rate;
 // it leans the quad through angle mode and sets the throttle. How the heavy lifter flies by default.
-const pilotAssist = {
-  iz: 0,
-  ix: 0,
-  iz2: 0,
-  reset() {
-    this.iz = this.ix = this.iz2 = 0;
-  },
-  sticks(c, dt) {
-    const d = drone,
-      f = d.fwd(),
-      fl = Math.hypot(f.x, f.z) || 1,
-      fx = f.x / fl,
-      fz = f.z / fl,
-      rx = -fz,
-      rz = fx;
-    const lim = (craft.angleLimit * Math.PI) / 180,
-      amax = 9.81 * Math.tan(lim);
-    // the velocity asked for, in the world; an integral (world frame) holds it against wind and the load's drag
-    const wx = (c.pitch * fx + c.roll * rx) * craft.vmax,
-      wz = (c.pitch * fz + c.roll * rz) * craft.vmax,
-      ex = wx - d.vel.x,
-      ez0 = wz - d.vel.z;
-    if (d.armed && !d.contactGround) {
-      const ic = amax * 0.5;
-      this.ix = Math.max(-ic, Math.min(ic, this.ix + ex * 0.6 * dt));
-      this.iz2 = Math.max(-ic, Math.min(ic, this.iz2 + ez0 * 0.6 * dt));
-    }
-    const ax = 1.4 * ex + this.ix,
-      az = 1.4 * ez0 + this.iz2;
-    const af = Math.max(-amax, Math.min(amax, ax * fx + az * fz)),
-      ar = Math.max(-amax, Math.min(amax, ax * rx + az * rz));
-    const pitch = Math.atan(af / 9.81) / lim,
-      roll = Math.atan(ar / 9.81) / lim;
-    let climb = c.source === 'keyboard' ? c.kbClimb : (c.thr - 0.5) * 2;
-    if (Math.abs(climb) < 0.08) climb = 0;
-    const vzDes = climb * craft.vz;
-    const m = params.mass + (sling.load ? sling.mass() : sling.hookMass);
-    const ez = vzDes - d.vel.y;
-    if (d.armed && !d.contactGround) this.iz = Math.max(-0.3, Math.min(0.3, this.iz + ez * 0.05 * dt));
-    const base = params.stats.hoverThrottle * Math.sqrt(m / params.mass) * (1 + 0.3 * (1 - d.soc));
-    const thr = Math.max(0, Math.min(1, (base + 0.06 * ez + this.iz) / Math.max(0.6, d.up().y)));
-    return { thr: c.thr < 0.03 && c.source !== 'keyboard' && c.source !== 'touch' && !c.thrCentered ? 0 : thr, roll, pitch, yaw: c.yaw, arm: true };
-  }
-};
+let pilotAssist = new Assist.Assist({ vmax: 10, vz: 3, angleLimit: 30 }, null);
 
 // ---- wind: a steady breeze from one side, gusts, stronger with height
 const WIND_LEVELS = { calm: 0, breezy: 4, windy: 8 };
@@ -375,10 +365,13 @@ const marker = (() => {
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.06;
+  const thin = new THREE.Mesh(new THREE.RingGeometry(0.985, 1, 96), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
+  thin.rotation.x = -Math.PI / 2;
+  thin.position.y = 0.08;
   const inner = new THREE.Mesh(new THREE.RingGeometry(0.0, 0.32, 32), new THREE.MeshBasicMaterial({ color: 0xffd23f, side: THREE.DoubleSide, transparent: true, opacity: 0.5 }));
   inner.rotation.x = -Math.PI / 2;
   inner.position.y = 0.065;
-  G.add(beam, ring, inner);
+  G.add(beam, ring, inner, thin);
   G.visible = false;
   scene.add(G);
   return {
@@ -386,9 +379,14 @@ const marker = (() => {
     set(x, y, z, r, color = 0xffd23f) {
       G.visible = true;
       G.position.set(x, y, z);
+      // a big area (a whole lot) gets a thin boundary line instead of a fat ring and a bullseye
+      const big = r > 6;
+      ring.visible = inner.visible = !big;
+      thin.visible = big;
       ring.scale.setScalar(r);
       inner.scale.setScalar(r);
-      for (const m of [beam, ring, inner]) m.material.color.setHex(color);
+      thin.scale.setScalar(r);
+      for (const m of [beam, ring, inner, thin]) m.material.color.setHex(color);
     },
     hide() {
       G.visible = false;
@@ -408,6 +406,12 @@ const JOBS = {
     craft: 'courier',
     blurb: 'Hook the parcel on the courier pad, fly it across town and drop it in the ring on the roof.',
     pay: 'from $120'
+  },
+  demo: {
+    name: 'Demolition',
+    craft: 'wrecker',
+    blurb: 'Swing an 18 kg wrecking ball to bring down the condemned brick block, chimney and water tower. Mind the neighbours.',
+    pay: 'from $1,200'
   },
   ac: {
     name: 'Rooftop AC install',
@@ -458,6 +462,17 @@ function startJob(type) {
     job = { type, state: 'hook', target, bprim, name, load: ld, t0: null };
     marker.set(ld.pos.x, ld.pos.y - 0.45, ld.pos.z, 1.0, 0x5fd3ff);
   }
+  if (type === 'demo') {
+    if (!demoState.ready) {
+      toast('Loading the physics engine… try again in a moment');
+      job = null;
+      return;
+    }
+    buildDemo(true);
+    const L = city.demo;
+    job = { type, state: 'carry', target: { x: L.x, y: L.y, z: L.z, r: 30 }, t0: null, fines: 0, lastFine: -9, progress: 0 };
+    marker.set(L.x, L.y, L.z, 34, 0xff8a3d);
+  }
   job.title = J.name;
   updateObjective();
   setMode('fly');
@@ -470,6 +485,7 @@ function clearJob() {
 }
 function updateObjective() {
   if (!job) return ($('objective').textContent = flightMode ? 'Free flight' : '');
+  if (job.type === 'demo') return ($('objective').textContent = `${job.title}: bring down the condemned lot · ${Math.round(job.progress * 100)}% down (85% to finish)${job.fines ? ` · ${job.fines} neighbour hit${job.fines > 1 ? 's' : ''}` : ''}`);
   const t = {
     drop: { hook: 'Fly low over the parcel by the pad to hook it', carry: 'Drop the parcel in the ring on the roof (hook release)', falling: 'Dropping…' },
     ac: { hook: 'Lower the hook onto the AC unit at the supply yard', carry: `Set the AC unit on the pad on ${job.name || 'the roof'}, then release`, falling: 'Settling…' }
@@ -489,7 +505,48 @@ function jobEvent(ev, ld) {
   }
   updateObjective();
 }
+function demoNeighbourHit(pr, sp) {
+  if (!job || sp < 3 || drone.time - job.lastFine < 1.5) return;
+  // only buildings around the lot count (the ground and the lot itself don't)
+  if (pr.kind !== 'building' && pr.kind !== 'ac' && pr.kind !== 'stair' && pr.kind !== 'tank') return;
+  job.fines++;
+  job.lastFine = drone.time;
+  toast(`Hit a neighbouring building at ${sp.toFixed(1)} m/s: -$100`, 1800);
+  updateObjective();
+}
 function jobTick() {
+  if (job && job.type === 'demo' && job.state === 'carry' && demoState.D) {
+    if (job.t0 == null && drone.armed) job.t0 = drone.time;
+    const p = demoState.D.progress();
+    if (Math.abs(p - job.progress) > 0.005) {
+      job.progress = p;
+      updateObjective();
+    }
+    if (p >= 0.85) {
+      const secs = drone.time - (job.t0 ?? drone.time);
+      const res = { title: job.title, ok: true, lines: [] };
+      const groups = { block: 'Brick block', chimney: 'Chimney', tower: 'Water tower' };
+      for (const g in groups) res.lines.push([groups[g], `${Math.round(demoState.D.progress(g) * 100)}% down`]);
+      let pay = 1200 + 1000 * Math.min(1, p);
+      if (secs < 300) {
+        pay += 400;
+        res.lines.push(['Quick work', `${(secs / 60).toFixed(1)} min +$400`]);
+      } else res.lines.push(['Time', `${(secs / 60).toFixed(1)} min`]);
+      if (job.fines) {
+        pay -= job.fines * 100;
+        res.lines.push(['Neighbours hit', `${job.fines} × -$100`]);
+      } else res.lines.push(['Neighbours', 'not a scratch']);
+      res.pay = Math.max(0, Math.round(pay));
+      addMoney(res.pay);
+      demoState.done = true;
+      store.set('demolished', true);
+      job.state = 'done';
+      marker.hide();
+      setTimeout(() => toast('The condemned lot is cleared. A new build is coming to it.', 4000), 1200);
+      showResult(res, 'demo');
+    }
+    return;
+  }
   if (!job || job.state !== 'falling') return;
   const ld = job.load;
   if (!ld.resting && drone.time - job.dropAt < 12) return;
@@ -628,6 +685,32 @@ function freeFly(k) {
   setMode('fly');
 }
 
+// ---- demolition: the condemned lot's structures, a Rapier world for their debris
+const demoState = { D: null, view: new ChunkView(scene), dust: new Dust(scene), ready: false, done: store.get('demolished', false) };
+function buildDemo(force) {
+  if (!demoState.ready) return;
+  if (demoState.D) demoState.D.dispose();
+  demoState.D = null;
+  demoState.view.clear();
+  if (demoState.done && !force) return;
+  const D = new Demo.Demolition(RAPIER, world);
+  D.addSurroundings(city.demo.x, city.demo.z, 75);
+  for (const st of city.demo.structures) D.add(st.kind === 'block' ? Demo.condemnedBlock(st.o) : st.kind === 'chimney' ? Demo.chimney(st.o) : Demo.waterTower(st.o), st.kind);
+  D.onBreak = (c, how) => {
+    if (how === 'ball' || how === 'pull' || Math.random() < 0.3) demoState.dust.puff(c.pos.x, c.pos.y, c.pos.z, how === 'ball' ? 10 : 4, 2.5);
+    audio.thud(Math.min(1, c.mass / 150) * (how === 'ball' ? 1 : 0.5));
+  };
+  demoState.D = D;
+  demoState.view.build(D.chunks);
+}
+if (window.RAPIER)
+  RAPIER.init()
+    .then(() => {
+      demoState.ready = true;
+      buildDemo();
+    })
+    .catch(e => console.warn('physics engine failed to start', e));
+
 // ---- crash and respawn
 let crashT = 0;
 function onCrash() {
@@ -682,7 +765,7 @@ const audio = (() => {
     const on = mode === 'fly' && drone.armed && !drone.crashed;
     const w = drone.motorW.reduce((a, b) => a + Math.abs(b), 0) / 4,
       rpm = (w * 60) / (2 * Math.PI);
-    const heavy = craftKey === 'workhorse',
+    const heavy = craftKey !== 'courier',
       f = heavy ? (rpm / 60) * 2 : (rpm / 60) * 0.5;
     const t = ctx.currentTime;
     osc.frequency.setTargetAtTime(Math.max(20, f), t, 0.03);
@@ -692,7 +775,25 @@ const audio = (() => {
     gain.gain.setTargetAtTime(on ? (heavy ? 0.1 : 0.06) * (0.3 + load) * audio.vol : 0, t, 0.05);
     ng.gain.setTargetAtTime(on ? 0.15 * load : 0, t, 0.05);
   }
-  return { start, update, vol: store.get('vol', 0.8) };
+  // a thud for breaking brick: a short burst of low noise
+  function thud(k) {
+    if (!ctx || k < 0.05) return;
+    const t = ctx.currentTime,
+      src = ctx.createBufferSource(),
+      g = ctx.createGain(),
+      f = ctx.createBiquadFilter();
+    src.buffer = noise.buffer;
+    f.type = 'lowpass';
+    f.frequency.value = 180 + 300 * Math.random();
+    g.gain.setValueAtTime(0.5 * k * audio.vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.35 + 0.3 * k);
+    src.connect(f);
+    f.connect(g);
+    g.connect(ctx.destination);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + 0.8);
+  }
+  return { start, update, thud, vol: store.get('vol', 0.8) };
 })();
 addEventListener('pointerdown', () => audio.start(), { once: false });
 addEventListener('keydown', () => audio.start(), { once: false });
@@ -713,9 +814,18 @@ function onKey(e) {
     respawnJob();
   }
 }
+// landed and disarmed on a depot pad: the ground crew swaps the battery
+function padSwap() {
+  if (drone.armed || drone.crashed || drone.soc > 0.97) return;
+  const near = city.depot.pads.some(p => Math.hypot(p.x - drone.pos.x, p.z - drone.pos.z) < 7) && drone.pos.y - city.terrain.h(drone.pos.x, drone.pos.z) < 1.5;
+  if (!near) return;
+  drone.soc = 1;
+  drone.mAh = 0;
+  toast('🔋 Fresh battery', 1500);
+}
 function respawnJob() {
   // back to the start; a job's load goes back where it began
-  if (job && job.load) {
+  if (job && job.load && job.type !== 'demo') {
     sling.load = null;
     job.load.carried = false;
     if (job.type === 'drop') {

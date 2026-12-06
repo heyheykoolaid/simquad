@@ -80,6 +80,7 @@
     frames: {
       // ---- Sim Quad
       q5: { name: '5 inch freestyle frame', size: 225, cells: 6, cap: [1000, 1800], mass: 120, propMax: 130, ductDrag: 0.45, ductThrust: 1.0, restitution: 0.3 },
+      hl1300: { name: 'Wrecker 1300 mm frame', size: 1300, cells: 12, cap: [16000, 30000], mass: 4500, propMax: 900, ductDrag: 0.35, ductThrust: 1.0, restitution: 0.15 },
       hl1100: { name: 'Heavy lift 1100 mm frame', size: 1100, cells: 12, cap: [16000, 30000], mass: 3800, propMax: 780, ductDrag: 0.35, ductThrust: 1.0, restitution: 0.15 },
       air65: {
         name: 'Air65 frame',
@@ -226,6 +227,7 @@
       m1003_15k: { name: 'Flywoo ROBO 1003 14800KV (1-2S)', kv: 14800, mass: 3.3, rm: 0.65, i0: 0.14, bellJ: 6.5e-9, bearing: 0.9 }
     },
     props: {
+      p34_2b: { name: '34 inch carbon 2-blade', d: 864, blades: 2, ct: 0.1, cq: 0.0075, jmax: 0.6, mass: 150 },
       p5_3b: { name: '5.1 inch 3-blade', d: 129, blades: 3, ct: 0.11, cq: 0.0105, jmax: 0.85, mass: 4.3 },
       p30_2b: { name: '30 inch carbon 2-blade', d: 762, blades: 2, ct: 0.1, cq: 0.0075, jmax: 0.6, mass: 120 },
       // Ct/Cq: static coefficients, jmax: advance ratio where thrust ~0, mass per prop (g)
@@ -272,6 +274,7 @@
 
   const PRESETS = {
     'Courier 5 inch': { frame: 'q5', motor: 'm2207_1750', prop: 'p5_3b', battery: 'b6s1300', electronics: 'fc6s' },
+    'Wrecker heavy lift': { frame: 'hl1300', motor: 'm8318_100', prop: 'p34_2b', battery: 'b12s22000', electronics: 'hl12s' },
     'Workhorse heavy lift': { frame: 'hl1100', motor: 'm8318_100', prop: 'p30_2b', battery: 'b12s22000', electronics: 'hl12s' },
     'Air65 Racing': { frame: 'air65', motor: 'm0702se_27k', prop: 'gf1219s', battery: 'b300', electronics: 'air' },
     'Air65 Freestyle': { frame: 'air65', motor: 'm0702se_23k', prop: 'hq31ul', battery: 'b300', electronics: 'air' },

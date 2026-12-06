@@ -603,7 +603,7 @@ function buildCraftMesh(kind, params) {
   const G = new THREE.Group();
   const arm = params.arm,
     D = params.D,
-    heavy = kind === 'workhorse';
+    heavy = kind !== 'courier';
   const dark = new THREE.MeshLambertMaterial({ color: heavy ? 0x2b2f33 : 0x1d1f22 }),
     accent = new THREE.MeshLambertMaterial({ color: heavy ? 0xff8a3d : 0xffd23f }),
     motorM = new THREE.MeshLambertMaterial({ color: 0x8a8f95 });
@@ -663,6 +663,19 @@ function buildCraftMesh(kind, params) {
 
 function buildLoadMesh(ld) {
   const h = ld.half;
+  if (ld.kind === 'ball') {
+    // a steel wrecking ball on a short chain
+    const g = new THREE.Group();
+    const m = new THREE.Mesh(new THREE.SphereGeometry(ld.radius || h.x, 24, 16), new THREE.MeshPhongMaterial({ color: 0x3a3d40, shininess: 50, specular: 0x666666 }));
+    m.castShadow = true;
+    g.add(m);
+    const lug = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.025, 6, 12), new THREE.MeshLambertMaterial({ color: 0x555555 }));
+    lug.position.y = h.y + 0.05;
+    g.add(lug);
+    const chain = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, h.y + 0.05, 0), new THREE.Vector3(0, h.y + (ld.strap || 0), 0)]), new THREE.LineBasicMaterial({ color: 0x222222 }));
+    g.add(chain);
+    return g;
+  }
   if (ld.kind === 'ac') {
     const g = new THREE.Group();
     const side = new THREE.MeshLambertMaterial({ color: 0xd2d5d7 }),
@@ -688,4 +701,114 @@ function buildLoadMesh(ld) {
   g.add(m);
   g.userData.liftTop = h.y;
   return g;
+}
+
+// ---- demolition: chunks drawn as instanced boxes per material (moved each frame once loose), dust puffs
+function brickTex(base, mortar) {
+  const [c, g] = cnv(128, 128);
+  g.fillStyle = mortar;
+  g.fillRect(0, 0, 128, 128);
+  for (let r = 0; r < 8; r++)
+    for (let k = -1; k < 5; k++) {
+      g.fillStyle = base;
+      g.globalAlpha = 0.8 + texRnd() * 0.2;
+      g.fillRect(k * 32 + (r % 2) * 16 + 1, r * 16 + 1, 30, 14);
+    }
+  g.globalAlpha = 1;
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = `rgba(0,0,0,${texRnd() * 0.15})`;
+    g.fillRect(texRnd() * 128, texRnd() * 128, 2, 2);
+  }
+  return canvasTex(c);
+}
+const CHUNK_LOOK = {
+  brick: () => new THREE.MeshLambertMaterial({ map: brickTex('#9a4e38', '#c9bfae') }),
+  brick2: () => new THREE.MeshLambertMaterial({ map: brickTex('#7e3b2c', '#a89a88') }),
+  slab: () => new THREE.MeshLambertMaterial({ map: plainTex('#a9a59c', 0.25, 3000, 2) }),
+  steel: () => new THREE.MeshLambertMaterial({ color: 0x5d646b }),
+  tank: () => new THREE.MeshLambertMaterial({ map: plainTex('#8c7a5e', 0.25, 2500, 3) })
+};
+class ChunkView {
+  constructor(scene) {
+    this.scene = scene;
+    this.meshes = [];
+    this.o = new THREE.Object3D();
+  }
+  build(chunks) {
+    this.clear();
+    const by = {};
+    for (const c of chunks) (by[c.mat] = by[c.mat] || []).push(c);
+    for (const mat in by) {
+      const list = by[mat],
+        m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), (CHUNK_LOOK[mat] || CHUNK_LOOK.slab)(), list.length);
+      m.castShadow = m.receiveShadow = true;
+      m.userData.list = list;
+      m.frustumCulled = false;
+      this.scene.add(m);
+      this.meshes.push(m);
+    }
+    this.update(true);
+  }
+  update(all) {
+    const o = this.o;
+    for (const m of this.meshes) {
+      let dirty = false;
+      m.userData.list.forEach((c, k) => {
+        if (!all && c.state !== 'free') return;
+        o.position.set(c.pos.x, c.pos.y, c.pos.z);
+        o.quaternion.set(c.q.x, c.q.y, c.q.z, c.q.w);
+        o.scale.set(c.h.x * 2, c.h.y * 2, c.h.z * 2);
+        o.updateMatrix();
+        m.setMatrixAt(k, o.matrix);
+        dirty = true;
+      });
+      if (dirty) m.instanceMatrix.needsUpdate = true;
+    }
+  }
+  clear() {
+    for (const m of this.meshes) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
+    this.meshes = [];
+  }
+}
+// dust: a pool of soft sprites that puff out, rise a little and fade
+class Dust {
+  constructor(scene, n = 160) {
+    this.p = [];
+    for (let i = 0; i < n; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xb8ab98, transparent: true, opacity: 0, depthWrite: false }));
+      s.visible = false;
+      scene.add(s);
+      this.p.push({ s, t: 1, life: 1, v: new THREE.Vector3() });
+    }
+    this.i = 0;
+  }
+  puff(x, y, z, n = 8, size = 3) {
+    for (let k = 0; k < n; k++) {
+      const q = this.p[this.i++ % this.p.length];
+      q.s.position.set(x + (Math.random() - 0.5) * 2, y + (Math.random() - 0.5) * 2, z + (Math.random() - 0.5) * 2);
+      q.v.set((Math.random() - 0.5) * 3, Math.random() * 1.5, (Math.random() - 0.5) * 3);
+      q.t = 0;
+      q.life = 2 + Math.random() * 2;
+      q.size = size * (0.6 + Math.random() * 0.8);
+      q.s.visible = true;
+    }
+  }
+  update(dt) {
+    for (const q of this.p) {
+      if (!q.s.visible) continue;
+      q.t += dt;
+      const f = q.t / q.life;
+      if (f >= 1) {
+        q.s.visible = false;
+        continue;
+      }
+      q.s.position.addScaledVector(q.v, dt);
+      q.v.multiplyScalar(1 - dt * 0.8);
+      q.s.scale.setScalar(q.size * (1 + f * 2));
+      q.s.material.opacity = 0.55 * (1 - f);
+    }
+  }
 }

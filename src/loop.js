@@ -42,7 +42,7 @@ function controlsTick(dt) {
     setFlightMode(ms[(ms.indexOf(flightMode) + 1) % ms.length]);
   }
   if (ctl.cam) {
-    const cams = craftKey === 'workhorse' ? ['fpv', 'chase', 'belly'] : ['fpv', 'chase'];
+    const cams = craftKey !== 'courier' ? ['fpv', 'chase', 'belly'] : ['fpv', 'chase'];
     camMode = cams[(cams.indexOf(camMode) + 1) % cams.length];
     store.set('camMode', camMode);
   }
@@ -54,7 +54,7 @@ function physicsTick(dt) {
   wind.t += dt;
   const rc =
     flightMode === 'assist'
-      ? pilotAssist.sticks(ctl, dt)
+      ? pilotAssist.sticks(drone, ctl, sling.load ? sling.mass() : sling.hookMass, dt)
       : { thr: ctl.thr, roll: ctl.roll, pitch: ctl.pitch, yaw: ctl.yaw, arm: true };
   if (!drone.armed) rc.thr = 0;
   const sctl = { winch: ctl.winch, release: ctl.hook };
@@ -69,6 +69,15 @@ function physicsTick(dt) {
     acc -= DT;
     n++;
   }
+  // the ball shoves debris about; the debris falls, tumbles and piles up
+  if (demoState.D) {
+    if (sling.load && sling.load.kind === 'ball') {
+      const L = sling.load;
+      demoState.D.setBall(v3(L.pos.x, L.pos.y, L.pos.z), L.radius || 0.3);
+    }
+    demoState.D.step(dt);
+  }
+  padSwap();
   if (drone.crashed) {
     crashT += dt;
     if (crashT > 2.5) respawnJob();
@@ -130,7 +139,7 @@ function visualsTick(dt, now) {
     const m = loadMeshes.get(ld);
     if (!m) continue;
     m.position.set(ld.pos.x, ld.pos.y, ld.pos.z);
-    if (ld.carried) m.rotation.y = Math.atan2(drone.fwd().x, drone.fwd().z);
+    if (ld.carried && ld.kind !== 'ball') m.rotation.y = Math.atan2(drone.fwd().x, drone.fwd().z);
   }
   // blinking lights, the sun's shadow box follows the action
   const blink = Math.floor(now / 700) % 2 === 0;
@@ -163,7 +172,7 @@ function hudTick(dt) {
     cellV = d.vbat / params.bat.cells;
   const L = sling.load;
   $('osd').innerHTML =
-    `<span class="${d.soc < 0.25 || cellV < 3.3 ? 'warn' : ''}">${d.vbat.toFixed(1)}V ${(d.soc * 100).toFixed(0)}%</span>` +
+    `<span class="${d.soc < 0.25 || cellV < (params.bat.cells >= 12 ? 2.9 : 3.3) ? 'warn' : ''}">${d.vbat.toFixed(1)}V ${(d.soc * 100).toFixed(0)}%</span>` +
     `<span>${agl.toFixed(1)}m</span><span>${spd.toFixed(0)}km/h</span>` +
     `<span class="mode">${{ acro: 'ACRO', angle: 'ANGLE', assist: 'ASSIST' }[flightMode]}</span>` +
     (craft.sling.winch ? `<span>ROPE ${sling.len.toFixed(1)}m</span>` : '') +
@@ -294,6 +303,8 @@ function frame(now) {
     visualsTick(dt, now);
   }
   if (mode === 'menu') menuCamTick(dt);
+  demoState.view.update(false);
+  demoState.dust.update(dt);
   // traffic stops for loads on the street and for drones flying low over it
   const obstacles = loads.filter(l => !l.carried).map(l => l.pos);
   if (drone && drone.pos.y - city.terrain.h(drone.pos.x, drone.pos.z) < 4) obstacles.push(drone.pos);
